@@ -157,6 +157,16 @@ Uint8List? _decodeProcessIcon(Object? encoded) {
   }
 }
 
+/// TUN resolver fields of the native start request.
+///
+/// A blank setting asks for the automatic resolver. Native libraries from
+/// before that flag require an address and ignore the flag, so the request
+/// still carries the address they have always used.
+Map<String, Object> tunDnsStartFields(String tunDnsServer) => {
+  'tun_dns_server': tunDnsServer.isEmpty ? '223.5.5.5' : tunDnsServer,
+  if (tunDnsServer.isEmpty) 'tun_dns_automatic': true,
+};
+
 /// High-level proxy service wrapping FFI calls.
 class ProxyService {
   Stream<void> get connectionChanges => const Stream<void>.empty();
@@ -299,9 +309,7 @@ class ProxyService {
         'udp_direct_fallback': udpDirectFallback,
         'tun_enabled': tunEnabled,
         'tun_fake_ip': tunFakeIp,
-        // Older native libraries require an address and ignore the new flag.
-        'tun_dns_server': tunDnsServer.isEmpty ? '223.5.5.5' : tunDnsServer,
-        if (tunDnsServer.isEmpty) 'tun_dns_automatic': true,
+        ...tunDnsStartFields(tunDnsServer),
         'tun_bypass_processes': tunBypassProcesses,
         'reverse_geo': reverseGeo,
         'secure_transport': secureTransport,

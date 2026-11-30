@@ -92,7 +92,8 @@ class ProxyConfigModel {
     'udpDirectFallback': udpDirectFallback,
     'tunEnabled': tunEnabled,
     'tunFakeIp': tunFakeIp,
-    'tunDnsServer': tunDnsServer,
+    // Releases up to 2.0.20 reject a blank address instead of defaulting it.
+    if (tunDnsServer.isNotEmpty) 'tunDnsServer': tunDnsServer,
     'tunBypassProcesses': tunBypassProcesses,
     'tunBypassWeGame': tunBypassWeGame,
     'androidVpnRoutingMode': androidVpnRoutingMode.wireName,
