@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:proxy_ui/src/ffi/proxy_service.dart';
 import 'package:proxy_ui/src/models/proxy_config.dart';
 
 void main() {
@@ -39,6 +40,24 @@ void main() {
       '10.20.30.53',
     );
     expect(config.copyWith(tunDnsServer: '::1').tunDnsServer, '::1');
+  });
+  test('a blank TUN resolver is left out of saved and exported configs', () {
+    final automatic = ProxyConfigModel.fromJson({});
+    expect(automatic.toJson().containsKey('tunDnsServer'), isFalse);
+    expect(ProxyConfigModel.fromJson(automatic.toJson()).tunDnsServer, isEmpty);
+    final saved = ProxyConfigModel.fromJson({'tunDnsServer': '223.5.5.5'});
+    expect(saved.toJson(), containsPair('tunDnsServer', '223.5.5.5'));
+    final cleared = saved.copyWith(tunDnsServer: '');
+    expect(cleared.toJson().containsKey('tunDnsServer'), isFalse);
+  });
+  test('the start request marks a blank TUN resolver as automatic', () {
+    expect(tunDnsStartFields(''), {
+      'tun_dns_server': '223.5.5.5',
+      'tun_dns_automatic': true,
+    });
+    // An address saved by an earlier release stays an explicit choice.
+    expect(tunDnsStartFields('223.5.5.5'), {'tun_dns_server': '223.5.5.5'});
+    expect(tunDnsStartFields('10.20.30.53'), {'tun_dns_server': '10.20.30.53'});
   });
   group('ProxyConfigModel', () {
     test(
