@@ -24,7 +24,7 @@ class ApplePacketTunnelProxyService extends ProxyService {
   @override
   Future<void> initializePlatform() => _vpn.initialize();
   @override
-  bool restoreOrphanedSystemProxy() => false;
+  Future<void> restoreSystemSettings() async {}
   @override
   bool get isRunning => _vpn.running;
   @override
@@ -49,6 +49,7 @@ class ApplePacketTunnelProxyService extends ProxyService {
     bool secureTransport = false,
     bool setSystemProxy = false,
     bool allowLan = false,
+    bool localOnly = false,
   }) async {
     _error = null;
     if (secureTransport) {

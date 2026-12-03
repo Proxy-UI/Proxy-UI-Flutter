@@ -171,7 +171,7 @@ class _SilentProxyService extends ProxyService {
   }
 
   @override
-  bool restoreOrphanedSystemProxy() => false;
+  Future<void> restoreSystemSettings() async {}
 
   @override
   bool get isRunning => false;

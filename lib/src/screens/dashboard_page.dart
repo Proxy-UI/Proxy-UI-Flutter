@@ -17,6 +17,7 @@ import 'nodes/galaxy/galaxy_model.dart';
 import 'nodes/node_actions.dart';
 import 'nodes/node_details_panel.dart';
 import 'nodes/nodes_page.dart';
+import '../utils/toast_utils.dart';
 import 'proxy_controls.dart';
 
 /// The connection at a glance.
@@ -718,7 +719,7 @@ class _CaptureRow extends StatelessWidget {
         else if (!BuildCapabilities.usesPacketTunnel)
           Switch(
             value: state.isTunRunning,
-            onChanged: state.isRunning
+            onChanged: state.isRunning && !state.isLocalOnly
                 ? (enabled) => toggleTun(context, enabled)
                 : null,
           ),
@@ -736,11 +737,14 @@ class _LocalProxyRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final host = state.config.allowLan ? '0.0.0.0' : '127.0.0.1';
+    final lan = !state.isLocalOnly && state.config.allowLan;
+    final host = lan ? '0.0.0.0' : '127.0.0.1';
     final row = _PanelRow(
       key: const Key('local-proxy-row'),
       leading: Icon(Icons.settings_ethernet, color: scheme.onSurfaceVariant),
-      title: context.l10n.localProxy,
+      title: state.isLocalOnly
+          ? context.l10n.localOnlyMode
+          : context.l10n.localProxy,
       detail: 'socks5://$host:${state.config.localPort}',
       trailing: [
         TextButton(
@@ -749,6 +753,38 @@ class _LocalProxyRow extends StatelessWidget {
         ),
         MenuAnchor(
           menuChildren: [
+            if (BuildCapabilities.supportsLocalOnly) ...[
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.settings_ethernet),
+                onPressed: !state.isRunning && canToggleProxy(state)
+                    ? () async {
+                        if (!await state.start(localOnly: true)) {
+                          ToastUtils.showError(
+                            state.lastError ?? appStrings.failedToStartProxy2,
+                          );
+                        }
+                      }
+                    : null,
+                child: Text(context.l10n.startLocalOnly),
+              ),
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.settings_backup_restore),
+                onPressed: state.isProxyOperationInProgress || state.isTunBusy
+                    ? null
+                    : () async {
+                        if (await state.stop(restoreSystemSettings: true)) {
+                          ToastUtils.showSuccess(
+                            appStrings.networkSettingsRestored,
+                          );
+                        } else {
+                          ToastUtils.showError(
+                            state.lastError ?? appStrings.failedToStopProxy,
+                          );
+                        }
+                      },
+                child: Text(context.l10n.stopAndRestoreNetwork),
+              ),
+            ],
             MenuItemButton(
               leadingIcon: const Icon(Icons.content_paste_go),
               onPressed: () => importConfigFromClipboard(context),
@@ -769,7 +805,7 @@ class _LocalProxyRow extends StatelessWidget {
         ),
       ],
     );
-    if (!state.config.allowLan) return row;
+    if (!lan) return row;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

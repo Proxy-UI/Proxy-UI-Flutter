@@ -179,7 +179,7 @@ void main() {
       expect(service.isTunRunning, isTrue);
       expect(await service.stop(), ProxyResult.ok);
       expect(service.isRunning, isFalse);
-      expect(service.restoreOrphanedSystemProxy(), isFalse);
+      await service.restoreSystemSettings();
       expect(
         await service.switchUpstream(
           serverHost: 'other.example',

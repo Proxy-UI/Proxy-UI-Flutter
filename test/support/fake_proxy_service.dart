@@ -45,7 +45,7 @@ class FakeProxyService extends ProxyService {
   @override
   void setLogLevel(int level) {}
   @override
-  bool restoreOrphanedSystemProxy() => false;
+  Future<void> restoreSystemSettings() async {}
 
   @override
   Future<int> start({
@@ -64,6 +64,7 @@ class FakeProxyService extends ProxyService {
     bool secureTransport = false,
     bool setSystemProxy = false,
     bool allowLan = false,
+    bool localOnly = false,
   }) async {
     calls.add('start $serverHost:$serverPort');
     _running = true;

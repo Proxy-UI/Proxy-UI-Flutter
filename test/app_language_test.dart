@@ -175,7 +175,7 @@ class LanguageTestProxyService extends ProxyService {
   @override
   void setLogLevel(int level) {}
   @override
-  bool restoreOrphanedSystemProxy() => false;
+  Future<void> restoreSystemSettings() async {}
   @override
   Future<int> start({
     required String serverHost,
@@ -193,6 +193,7 @@ class LanguageTestProxyService extends ProxyService {
     bool secureTransport = false,
     bool setSystemProxy = false,
     bool allowLan = false,
+    bool localOnly = false,
   }) async {
     calls.add('start');
     _running = true;

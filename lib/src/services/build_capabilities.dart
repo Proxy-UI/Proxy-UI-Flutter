@@ -9,6 +9,10 @@ abstract final class BuildCapabilities {
   static bool get isMacAppStore =>
       Platform.isMacOS && const bool.fromEnvironment('MAC_APP_STORE');
 
+  static bool get supportsLocalOnly =>
+      !usesPacketTunnel &&
+      (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
   /// The system owns forwarding and its lifetime independently of the UI.
   static bool get usesPacketTunnel => isIOS || isMacAppStore;
 }

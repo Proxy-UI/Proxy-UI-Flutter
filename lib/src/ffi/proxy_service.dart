@@ -286,6 +286,7 @@ class ProxyService {
     bool secureTransport = false,
     bool setSystemProxy = false,
     bool allowLan = false,
+    bool localOnly = false,
   }) => _withHandle(() async {
     if (Platform.isAndroid) {
       await stopAndroidVpnInterface();
@@ -317,6 +318,7 @@ class ProxyService {
             (Platform.isWindows || Platform.isMacOS || Platform.isLinux) &&
             setSystemProxy,
         'allow_lan': allowLan,
+        'local_only': localOnly,
       },
     });
   });
@@ -561,19 +563,9 @@ class ProxyService {
     return _ffi.proxyRelaunchElevatedForTun();
   }
 
-  /// Puts back a system proxy that a previous run took over but never released.
-  ///
-  /// Returns true when leftover settings were found and restored.
-  bool restoreOrphanedSystemProxy() {
-    if (!Platform.isWindows && !Platform.isMacOS && !Platform.isLinux) {
-      return false;
-    }
-    try {
-      return _ffi.proxyRestoreSystemProxy() == 1;
-    } on ArgumentError {
-      // An older native library without the export. Nothing to recover from.
-      return false;
-    }
+  /// Replays pending desktop recovery records on the native worker.
+  Future<void> restoreSystemSettings() async {
+    await NativeProxyOperations.shared.run('restore_system_settings');
   }
 
   /// Stop the proxy, and any TUN session it owns.

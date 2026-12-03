@@ -102,7 +102,7 @@ class _Service extends ProxyService {
   @override
   void initLogging() {}
   @override
-  bool restoreOrphanedSystemProxy() => false;
+  Future<void> restoreSystemSettings() async {}
   @override
   bool get isRunning => false;
   @override
