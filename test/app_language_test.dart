@@ -175,8 +175,6 @@ class LanguageTestProxyService extends ProxyService {
   @override
   void setLogLevel(int level) {}
   @override
-  Future<void> restoreSystemSettings() async {}
-  @override
   Future<int> start({
     required String serverHost,
     required int serverPort,

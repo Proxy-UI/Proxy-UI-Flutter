@@ -171,9 +171,6 @@ class _SilentProxyService extends ProxyService {
   }
 
   @override
-  Future<void> restoreSystemSettings() async {}
-
-  @override
   bool get isRunning => false;
 
   @override

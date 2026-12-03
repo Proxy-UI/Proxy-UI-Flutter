@@ -151,6 +151,16 @@ void main() {
       final service = ApplePacketTunnelProxyService();
       addTearDown(service.dispose);
       await service.initializePlatform();
+      final startCount = calls.where((call) => call.method == 'start').length;
+      expect(
+        await service.start(
+          serverHost: 'node.example',
+          serverPort: 1081,
+          localOnly: true,
+        ),
+        ProxyResult.invalidParam,
+      );
+      expect(calls.where((call) => call.method == 'start').length, startCount);
       pendingStart = Completer<void>();
       final starting = service.start(
         serverHost: 'node.example',

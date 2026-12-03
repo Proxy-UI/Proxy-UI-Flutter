@@ -274,8 +274,6 @@ class _BurstService extends ProxyService {
   @override
   void setLogLevel(int level) {}
   @override
-  Future<void> restoreSystemSettings() async {}
-  @override
   bool get isRunning => false;
   @override
   bool get isTunRunning => false;

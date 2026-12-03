@@ -52,6 +52,10 @@ class ApplePacketTunnelProxyService extends ProxyService {
     bool localOnly = false,
   }) async {
     _error = null;
+    if (localOnly) {
+      _error = "This build requires the system VPN to start forwarding";
+      return ProxyResult.invalidParam;
+    }
     if (secureTransport) {
       _error = 'V3 transport is not supported by this packet-tunnel build';
       return ProxyResult.invalidParam;
