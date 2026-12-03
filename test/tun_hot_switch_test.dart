@@ -17,6 +17,34 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
+  test('local-only session preserves the saved profile and restores after stopping', () async {
+    const profile =
+        '{"serverHost":"node.example","localPort":2345,"setSystemProxy":true,"allowLan":true,"tunEnabled":true}';
+    SharedPreferences.setMockInitialValues({'proxy_config': profile});
+    final service = _FakeProxyService();
+    final state = ProxyState(service: service);
+    addTearDown(state.dispose);
+    await _waitUntilInitialized(state);
+    expect(await state.start(localOnly: true), isTrue);
+    expect(
+      (service.lastLocalOnly, service.lastAllowLan, service.lastSetSystemProxy),
+      (true, false, false),
+    );
+    expect(await state.setTunEnabled(true), isFalse);
+    expect(service.calls, isEmpty);
+    expect(await state.stop(restoreSystemSettings: true), isTrue);
+    expect(service.calls, ['stop', 'restore']);
+    expect(
+      (await SharedPreferences.getInstance()).getString('proxy_config'),
+      profile,
+    );
+    expect(await state.start(), isTrue);
+    expect(
+      (service.lastLocalOnly, service.lastAllowLan, service.lastSetSystemProxy),
+      (false, true, true),
+    );
+  }, skip: !(Platform.isMacOS || Platform.isLinux || Platform.isWindows));
+
   test(
     'node selection starts QUIC and switches carriers without restarting',
     () async {
@@ -634,6 +662,13 @@ class _FakeProxyService extends ProxyService {
   final List<String> startedHosts = [];
   var listenerStartCount = 0;
   var lastAllowLan = false;
+  var lastLocalOnly = false;
+  var lastSetSystemProxy = false;
+  @override
+  Future<void> restoreSystemSettings() async {
+    calls.add("restore");
+  }
+
   var lastTunFakeIp = false;
   var lastTunDnsServer = '';
   List<String> lastBypassProcesses = [];
@@ -661,10 +696,13 @@ class _FakeProxyService extends ProxyService {
     bool secureTransport = false,
     bool setSystemProxy = false,
     bool allowLan = false,
+    bool localOnly = false,
   }) async {
     listenerStartCount++;
     startedHosts.add(serverHost);
     lastAllowLan = allowLan;
+    lastLocalOnly = localOnly;
+    lastSetSystemProxy = setSystemProxy;
     lastTunFakeIp = tunFakeIp;
     lastTunDnsServer = tunDnsServer;
     final result = startResults.isEmpty

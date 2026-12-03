@@ -53,6 +53,8 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
   final DesktopLogService _desktopLogService;
   ProxyConfigModel _config = ProxyConfigModel();
   bool _isRunning = false;
+  bool _localOnly = false;
+  bool get isLocalOnly => _isRunning && _localOnly;
   bool _isProxyTransitioning = false;
   bool _isTunRunning = false;
   bool _isTunBusy = false;
@@ -199,9 +201,6 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _init() async {
     _service.initLogging();
     _logSubscription = ProxyService.logStream.listen(_onLog);
-    // Must run before anything can take the system proxy over again, so the
-    // settings captured below are the user's own and not a dead run's.
-    _service.restoreOrphanedSystemProxy();
     try {
       await _loadConfig();
       if (_isDisposed) return;
@@ -253,6 +252,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
         running != _isRunning || tunRunning != _isTunRunning;
     final lostCapture = _isTunRunning && !tunRunning;
     _isRunning = running;
+    if (!running) _localOnly = false;
     _isTunRunning = tunRunning;
     if (lostCapture) {
       _config = _config.copyWith(tunEnabled: false);
@@ -304,7 +304,6 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
           // TUN changes system routes and is intentionally not restored after a
           // normal app launch. It must be enabled explicitly for each session.
           _config = _config.copyWith(tunEnabled: false);
-          await _saveConfig();
         }
         _safeNotifyListeners();
       } catch (_) {
@@ -654,8 +653,14 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
         )
       : config;
 
-  Future<bool> start() async {
+  Future<bool> start({bool localOnly = false}) async {
     if (_isDisposed) return false;
+    if (localOnly &&
+        (!BuildCapabilities.supportsLocalOnly ||
+            _isRunning ||
+            _service.isRunning)) {
+      return false;
+    }
     if (_isProxyTransitioning) {
       _lastError = appStrings.proxyOperationIsAlreadyInProgress;
       _safeNotifyListeners();
@@ -700,6 +705,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
         return false;
       }
 
+      _localOnly = localOnly;
       final result = await _startService(_config);
 
       if (result == ProxyResult.ok) {
@@ -726,7 +732,8 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
       serverHost: config.serverHost,
       serverPort: config.serverPort,
       localPort: config.localPort,
-      allowLan: config.allowLan,
+      allowLan: !_localOnly && config.allowLan,
+      localOnly: _localOnly,
       sessionKey: config.sessionKey,
       autoProxy: config.autoProxy,
       udpEnabled: config.udpEnabled,
@@ -737,7 +744,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
       tunBypassProcesses: config.effectiveTunBypassProcesses,
       reverseGeo: config.reverseGeo,
       secureTransport: config.secureTransport,
-      setSystemProxy: config.setSystemProxy,
+      setSystemProxy: !_localOnly && config.setSystemProxy,
     );
   }
 
@@ -884,6 +891,10 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
     if (BuildCapabilities.usesPacketTunnel) return enabled ? start() : stop();
     if (_isTunBusy) return false;
     if (enabled == _isTunRunning) return true;
+    if (enabled && isLocalOnly) {
+      _lastError = appStrings.stopLocalOnlyBeforeTun;
+      return false;
+    }
     if (enabled && !_isRunning) {
       _lastError = appStrings.startTheLocalProxyBeforeEnablingTunMode;
       _safeNotifyListeners();
@@ -955,7 +966,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
   ///
   /// Completes only after native teardown has restored the system routes and
   /// DNS, so a caller that exits the process afterwards cannot cut that short.
-  Future<bool> stop() async {
+  Future<bool> stop({bool restoreSystemSettings = false}) async {
     if (_isDisposed) return false;
     if (_isProxyTransitioning) {
       _lastError = appStrings.proxyOperationIsAlreadyInProgress;
@@ -978,13 +989,22 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
       if (result == ProxyResult.ok || result == ProxyResult.notRunning) {
         _isRunning = false;
         _isTunRunning = false;
-        _config = _config.copyWith(tunEnabled: false);
-        unawaited(_saveConfig());
+        _localOnly = false;
+        if (_config.tunEnabled) {
+          _config = _config.copyWith(tunEnabled: false);
+          await _saveConfig();
+        }
+        if (restoreSystemSettings && BuildCapabilities.supportsLocalOnly) {
+          await _service.restoreSystemSettings();
+        }
         return true;
       } else {
         _lastError = _service.lastError ?? ProxyResult.message(result);
         return false;
       }
+    } catch (error) {
+      _lastError = error.toString();
+      return false;
     } finally {
       _isProxyTransitioning = false;
       _safeNotifyListeners();

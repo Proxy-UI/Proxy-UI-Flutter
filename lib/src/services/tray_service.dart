@@ -294,6 +294,7 @@ class TrayService {
       isBusy,
       isRunning,
       isTunRunning,
+      proxyState.isLocalOnly,
       config.serverHost,
       config.serverPort,
       proxyState.currentNodeId,
@@ -333,7 +334,7 @@ class TrayService {
           appStrings.tunMode2,
           checked: isTunRunning,
           // TUN captures through the local listener, so it cannot outlive it.
-          enabled: !isBusy && isRunning,
+          enabled: !isBusy && isRunning && !proxyState.isLocalOnly,
         ),
       if (nodes.isNotEmpty) ...[
         const _MenuEntry.separator(),

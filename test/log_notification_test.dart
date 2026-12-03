@@ -171,9 +171,6 @@ class _SilentProxyService extends ProxyService {
   }
 
   @override
-  bool restoreOrphanedSystemProxy() => false;
-
-  @override
   bool get isRunning => false;
 
   @override

@@ -24,7 +24,7 @@ class ApplePacketTunnelProxyService extends ProxyService {
   @override
   Future<void> initializePlatform() => _vpn.initialize();
   @override
-  bool restoreOrphanedSystemProxy() => false;
+  Future<void> restoreSystemSettings() async {}
   @override
   bool get isRunning => _vpn.running;
   @override
@@ -49,8 +49,13 @@ class ApplePacketTunnelProxyService extends ProxyService {
     bool secureTransport = false,
     bool setSystemProxy = false,
     bool allowLan = false,
+    bool localOnly = false,
   }) async {
     _error = null;
+    if (localOnly) {
+      _error = "This build requires the system VPN to start forwarding";
+      return ProxyResult.invalidParam;
+    }
     if (secureTransport) {
       _error = 'V3 transport is not supported by this packet-tunnel build';
       return ProxyResult.invalidParam;

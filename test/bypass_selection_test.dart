@@ -102,8 +102,6 @@ class _Service extends ProxyService {
   @override
   void initLogging() {}
   @override
-  bool restoreOrphanedSystemProxy() => false;
-  @override
   bool get isRunning => false;
   @override
   bool get isTunRunning => false;

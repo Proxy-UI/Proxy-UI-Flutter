@@ -1,4 +1,9 @@
 {
+  "startLocalOnly": "Start local port only",
+  "stopAndRestoreNetwork": "Stop and restore network settings",
+  "networkSettingsRestored": "Network settings restored",
+  "stopLocalOnlyBeforeTun": "Stop the local-only listener before enabling traffic capture.",
+  "localOnlyMode": "Local port only",
   "@@locale": "en",
   "websiteRules": "Website rules",
   "websiteRulesHint": "Send new connections to chosen websites directly or through one node. Every other website keeps your current routing.",

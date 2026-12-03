@@ -1,4 +1,9 @@
 {
+  "startLocalOnly": "仅启动本地端口",
+  "stopAndRestoreNetwork": "停止并恢复系统网络设置",
+  "networkSettingsRestored": "已恢复系统网络设置",
+  "stopLocalOnlyBeforeTun": "请先停止仅本地端口模式，再开启流量接管。",
+  "localOnlyMode": "仅本地端口",
   "@@locale": "zh",
   "websiteRules": "网站规则",
   "websiteRulesHint": "让指定网站的新连接直连，或固定经由某个节点。其他网站保持当前分流设置。",
