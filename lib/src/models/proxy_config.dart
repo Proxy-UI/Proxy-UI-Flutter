@@ -19,6 +19,32 @@ enum AndroidVpnRoutingMode {
   }
 }
 
+/// Built-in TUN DNS presets for 1-click switching.
+///
+/// [defaultFallback] leaves `tunDnsServer` blank so native code uses the
+/// ordered sequential fallback chain (`223.5.5.5 → 119.29.29.29 → 223.6.6.6 →
+/// 8.8.8.8 → 1.1.1.1`); any other preset pins a single resolver IP.
+enum TunDnsPreset {
+  defaultFallback(''),
+  cloudflare('1.1.1.1'),
+  google('8.8.8.8'),
+  quad9('9.9.9.9'),
+  aliDns('223.5.5.5'),
+  dnspod('119.29.29.29');
+
+  final String address;
+
+  const TunDnsPreset(this.address);
+
+  static TunDnsPreset? fromAddress(String address) {
+    final normalized = address.trim();
+    for (final preset in values) {
+      if (preset.address == normalized) return preset;
+    }
+    return null;
+  }
+}
+
 /// Proxy configuration model.
 class ProxyConfigModel {
   String serverHost;

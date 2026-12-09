@@ -480,15 +480,43 @@ class _ConfigDialogState extends State<ConfigDialog> {
                           value: _tunFakeIp,
                           onChanged: (v) => setState(() => _tunFakeIp = v),
                         ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final preset in TunDnsPreset.values)
+                                ChoiceChip(
+                                  key: Key('tun-dns-preset-${preset.name}'),
+                                  label: Text(
+                                    tunDnsPresetLabel(context.l10n, preset),
+                                  ),
+                                  selected:
+                                      !_tunFakeIp &&
+                                      TunDnsPreset.fromAddress(
+                                            _tunDnsController.text,
+                                          ) ==
+                                          preset,
+                                  onSelected: _tunFakeIp
+                                      ? null
+                                      : (_) => setState(() {
+                                          _tunDnsController.text =
+                                              preset.address;
+                                        }),
+                                ),
+                            ],
+                          ),
+                        ),
                         TextField(
                           key: const Key('tunDnsServerField'),
                           controller: _tunDnsController,
                           enabled: !_tunFakeIp,
                           decoration: InputDecoration(
                             labelText: context.l10n.tunDnsServer,
-                            hintText: '1.1.1.1',
+                            hintText: '223.5.5.5',
                             helperText: context.l10n.tunDnsServerDescription,
-                            helperMaxLines: 3,
+                            helperMaxLines: 4,
                           ),
                         ),
                         if (!BuildCapabilities.usesPacketTunnel)

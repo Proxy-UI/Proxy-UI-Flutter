@@ -45,7 +45,14 @@ enum SwitchImpact {
   reconnects,
 }
 
-enum _ApplyPlan { unchanged, save, switchUpstream, bypassOnly, restart }
+enum _ApplyPlan {
+  unchanged,
+  save,
+  switchUpstream,
+  bypassOnly,
+  dnsOnly,
+  restart,
+}
 
 /// Proxy state provider for UI.
 class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
@@ -419,7 +426,13 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
   /// Apply an explicitly confirmed draft. Publish/persist it only after the
   /// listener and capture have started, and keep the lifecycle locked through
   /// rollback so another button cannot interleave a start or node switch.
-  Future<bool> applyConfig(ProxyConfigModel draft) async {
+  Future<bool> applyConfig(ProxyConfigModel draft) =>
+      _applyConfig(draft, allowLiveDns: true);
+
+  Future<bool> _applyConfig(
+    ProxyConfigModel draft, {
+    required bool allowLiveDns,
+  }) async {
     if (_isDisposed) return false;
     if (_isProxyTransitioning || _isTunBusy) {
       _lastError = appStrings.proxyOperationIsAlreadyInProgress;
@@ -440,6 +453,12 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
         ) ==
         null) {
       _lastError = appStrings.invalidConfiguration;
+      _safeNotifyListeners();
+      return false;
+    }
+    if (candidate.tunDnsServer.isNotEmpty &&
+        InternetAddress.tryParse(candidate.tunDnsServer) == null) {
+      _lastError = appStrings.invalidTunDnsServer;
       _safeNotifyListeners();
       return false;
     }
@@ -487,6 +506,23 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
         candidate.tunBypassProcesses,
         weGame: candidate.tunBypassWeGame,
       );
+    }
+
+    if (plan == _ApplyPlan.dnsOnly && allowLiveDns) {
+      final result = _service.setTunDnsServer(candidate.tunDnsServer);
+      if (result == ProxyResult.ok) {
+        _config = candidate;
+        await _saveConfig();
+        _safeNotifyListeners();
+        return true;
+      }
+      // Older native libraries return alreadyRunning while the proxy is active;
+      // fall through to the clean stop/start path so the change still applies.
+      if (result != ProxyResult.alreadyRunning) {
+        _lastError = _service.lastError ?? ProxyResult.message(result);
+        _safeNotifyListeners();
+        return false;
+      }
     }
 
     _isProxyTransitioning = true;
@@ -588,6 +624,10 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
     if (sameExcept(const ['tunBypassProcesses', 'tunBypassWeGame'])) {
       return _ApplyPlan.bypassOnly;
     }
+    if (sameExcept(const ['tunDnsServer']) &&
+        _service.supportsLiveTunDnsSwitch) {
+      return _ApplyPlan.dnsOnly;
+    }
     return _ApplyPlan.restart;
   }
 
@@ -616,7 +656,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
     }
     return switch (_applyPlan(_config, candidate)) {
       _ApplyPlan.unchanged || _ApplyPlan.save => SwitchImpact.none,
-      _ApplyPlan.bypassOnly => SwitchImpact.none,
+      _ApplyPlan.bypassOnly || _ApplyPlan.dnsOnly => SwitchImpact.none,
       _ApplyPlan.switchUpstream => SwitchImpact.newSessions,
       _ApplyPlan.restart => SwitchImpact.reconnects,
     };
@@ -782,6 +822,50 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
     await _saveConfig();
     _safeNotifyListeners();
     return true;
+  }
+
+  /// Persist and apply a new TUN DNS resolver (`''` restores the default
+  /// sequential fallback chain). Switches in place when supported by the native
+  /// runtime, and falls back to reconnecting when running on an older native
+  /// library or system packet tunnel.
+  Future<bool> updateTunDnsServer(String server) async {
+    if (_isDisposed) return false;
+    if (_isProxyTransitioning || _isTunBusy) {
+      _lastError = appStrings.proxyOperationIsAlreadyInProgress;
+      _safeNotifyListeners();
+      return false;
+    }
+    final trimmed = server.trim();
+    if (trimmed.isNotEmpty && InternetAddress.tryParse(trimmed) == null) {
+      _lastError = appStrings.invalidTunDnsServer;
+      _safeNotifyListeners();
+      return false;
+    }
+    if (trimmed == _config.tunDnsServer) return true;
+    final candidate = _config.copyWith(tunDnsServer: trimmed);
+    if (!_isRunning && !_isTunRunning) {
+      _lastError = null;
+      _config = candidate;
+      await _saveConfig();
+      _safeNotifyListeners();
+      return true;
+    }
+    if (_service.supportsLiveTunDnsSwitch) {
+      final result = _service.setTunDnsServer(trimmed);
+      if (result == ProxyResult.ok) {
+        _lastError = null;
+        _config = candidate;
+        await _saveConfig();
+        _safeNotifyListeners();
+        return true;
+      }
+      if (result != ProxyResult.alreadyRunning) {
+        _lastError = _service.lastError ?? ProxyResult.message(result);
+        _safeNotifyListeners();
+        return false;
+      }
+    }
+    return _applyConfig(candidate, allowLiveDns: false);
   }
 
   Future<List<AndroidVpnApplication>> listAndroidVpnApplications({

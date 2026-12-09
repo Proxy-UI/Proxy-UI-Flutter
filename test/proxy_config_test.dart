@@ -59,6 +59,16 @@ void main() {
     expect(tunDnsStartFields('223.5.5.5'), {'tun_dns_server': '223.5.5.5'});
     expect(tunDnsStartFields('10.20.30.53'), {'tun_dns_server': '10.20.30.53'});
   });
+  test('TUN DNS presets match blank default and built-in resolvers', () {
+    expect(TunDnsPreset.fromAddress(''), TunDnsPreset.defaultFallback);
+    expect(TunDnsPreset.fromAddress('   '), TunDnsPreset.defaultFallback);
+    expect(TunDnsPreset.fromAddress('1.1.1.1'), TunDnsPreset.cloudflare);
+    expect(TunDnsPreset.fromAddress(' 8.8.8.8 '), TunDnsPreset.google);
+    expect(TunDnsPreset.fromAddress('9.9.9.9'), TunDnsPreset.quad9);
+    expect(TunDnsPreset.fromAddress('223.5.5.5'), TunDnsPreset.aliDns);
+    expect(TunDnsPreset.fromAddress('119.29.29.29'), TunDnsPreset.dnspod);
+    expect(TunDnsPreset.fromAddress('10.20.30.53'), isNull);
+  });
   group('ProxyConfigModel', () {
     test(
       'legacy LOL exclusions enable the family while explicit opt-out survives',

@@ -120,6 +120,10 @@ class ApplePacketTunnelProxyService extends ProxyService {
   @override
   int setTunBypassProcesses(List<String> processes) => ProxyResult.invalidParam;
   @override
+  bool get supportsLiveTunDnsSwitch => false;
+  @override
+  int setTunDnsServer(String server) => ProxyResult.alreadyRunning;
+  @override
   List<String> listTunProcesses() => const [];
   @override
   Future<List<TunProcessInfo>> listTunProcessDetails() async => const [];

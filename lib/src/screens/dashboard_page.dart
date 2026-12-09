@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
 
 import '../models/node_health.dart';
+import '../models/proxy_config.dart';
 import '../models/upstream_endpoint.dart';
 import '../providers/proxy_provider.dart';
 import '../services/build_capabilities.dart';
@@ -674,7 +675,7 @@ class _CaptureRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return _PanelRow(
+    final row = _PanelRow(
       key: const Key('capture-row'),
       leading: Icon(
         state.isTunRunning ? Icons.shield : Icons.shield_outlined,
@@ -724,6 +725,151 @@ class _CaptureRow extends StatelessWidget {
                 : null,
           ),
       ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(66, 0, 16, 10),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: _TunDnsQuickSwitcher(state: state),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Compact 1-click TUN DNS preset switcher shown beneath [_CaptureRow].
+class _TunDnsQuickSwitcher extends StatelessWidget {
+  const _TunDnsQuickSwitcher({required this.state});
+
+  final ProxyState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final strings = context.l10n;
+    final busy = state.isProxyOperationInProgress || state.isTunBusy;
+    final fakeIp = state.config.tunFakeIp;
+    final currentAddress = state.config.tunDnsServer.trim();
+    final currentPreset = TunDnsPreset.fromAddress(currentAddress);
+
+    return MenuAnchor(
+      menuChildren: [
+        if (fakeIp) ...[
+          MenuItemButton(
+            onPressed: null,
+            leadingIcon: const Icon(Icons.info_outline, size: 18),
+            child: Text(strings.tunDnsFakeIpActive),
+          ),
+          MenuItemButton(
+            key: const Key('tun-dns-menu-custom'),
+            leadingIcon: const Icon(Icons.tune, size: 18),
+            onPressed: busy ? null : () => showConfigDialog(context),
+            child: Text(strings.config),
+          ),
+        ] else ...[
+          for (final preset in TunDnsPreset.values)
+            MenuItemButton(
+              key: Key('tun-dns-menu-${preset.name}'),
+              leadingIcon: SizedBox(
+                width: 18,
+                child: currentPreset == preset
+                    ? Icon(Icons.check, size: 18, color: scheme.primary)
+                    : null,
+              ),
+              onPressed: busy
+                  ? null
+                  : () => selectTunDnsServer(context, preset.address),
+              child: preset == TunDnsPreset.defaultFallback
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(tunDnsPresetLabel(strings, preset)),
+                        Text(
+                          strings.tunDnsPresetDefaultChain,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    )
+                  : Text(tunDnsPresetLabel(strings, preset)),
+            ),
+          if (currentPreset == null && currentAddress.isNotEmpty)
+            MenuItemButton(
+              leadingIcon: SizedBox(
+                width: 18,
+                child: Icon(Icons.check, size: 18, color: scheme.primary),
+              ),
+              onPressed: null,
+              child: Text(currentAddress),
+            ),
+          const Divider(height: 1),
+          MenuItemButton(
+            key: const Key('tun-dns-menu-custom'),
+            leadingIcon: const Icon(Icons.edit_outlined, size: 18),
+            onPressed: busy ? null : () => showConfigDialog(context),
+            child: Text(strings.tunDnsCustom),
+          ),
+        ],
+      ],
+      builder: (context, controller, _) => Tooltip(
+        message: strings.tunDnsQuickSwitchTooltip,
+        child: Material(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.65),
+          borderRadius: BorderRadius.circular(999),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: const Key('tun-dns-menu-button'),
+            onTap: busy
+                ? null
+                : () => controller.isOpen
+                      ? controller.close()
+                      : controller.open(),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.dns_outlined,
+                    size: 14,
+                    color: state.isTunRunning
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'DNS · ${activeTunDnsLabel(strings, state.config)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurface,
+                        fontWeight: FontWeight.w500,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.arrow_drop_down,
+                    size: 16,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

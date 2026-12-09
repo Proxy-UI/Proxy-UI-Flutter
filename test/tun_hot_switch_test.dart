@@ -276,6 +276,77 @@ void main() {
   );
 
   test(
+    'switching TUN DNS updates resolver live without restarting capture',
+    () async {
+      final service = _FakeProxyService()..supportsLiveTunDnsSwitch = true;
+      final state = ProxyState(service: service);
+      addTearDown(state.dispose);
+      await _waitUntilInitialized(state);
+      state.updateConfig(
+        ProxyConfigModel(serverHost: 'node.example', setSystemProxy: false),
+      );
+      expect(await state.start(), isTrue);
+      expect(await state.setTunEnabled(true), isTrue);
+      service.calls.clear();
+
+      expect(await state.updateTunDnsServer('1.1.1.1'), isTrue);
+      expect(state.config.tunDnsServer, '1.1.1.1');
+      expect(service.lastTunDnsServer, '1.1.1.1');
+
+      expect(await state.updateTunDnsServer('8.8.8.8'), isTrue);
+      expect(state.config.tunDnsServer, '8.8.8.8');
+
+      expect(await state.updateTunDnsServer(''), isTrue);
+      expect(state.config.tunDnsServer, '');
+      expect(service.lastTunDnsServer, '');
+
+      expect(
+        await state.applyConfig(
+          state.config.copyWith(tunDnsServer: '223.5.5.5'),
+        ),
+        isTrue,
+      );
+      expect(state.config.tunDnsServer, '223.5.5.5');
+      expect(service.calls, [
+        'setTunDnsServer:1.1.1.1',
+        'setTunDnsServer:8.8.8.8',
+        'setTunDnsServer:',
+        'setTunDnsServer:223.5.5.5',
+      ]);
+      expect(service.listenerStartCount, 1);
+      expect(state.isRunning && state.isTunRunning, isTrue);
+
+      expect(await state.updateTunDnsServer('not-an-ip'), isFalse);
+      expect(state.config.tunDnsServer, '223.5.5.5');
+    },
+  );
+
+  test(
+    'live TUN DNS update falls back to clean restart on older native libraries',
+    () async {
+      final service = _FakeProxyService()
+        ..supportsLiveTunDnsSwitch = true
+        ..setTunDnsResult = ProxyResult.alreadyRunning;
+      final state = ProxyState(service: service);
+      addTearDown(state.dispose);
+      await _waitUntilInitialized(state);
+      state.updateConfig(
+        ProxyConfigModel(serverHost: 'node.example', setSystemProxy: false),
+      );
+      expect(await state.start(), isTrue);
+      expect(await state.setTunEnabled(true), isTrue);
+      service.calls.clear();
+
+      expect(await state.updateTunDnsServer('1.1.1.1'), isTrue);
+      expect(state.config.tunDnsServer, '1.1.1.1');
+      expect(service.lastTunDnsServer, '1.1.1.1');
+      expect(service.calls, ['setTunDnsServer:1.1.1.1', 'stop', 'startTun']);
+      expect(service.listenerStartCount, 2);
+      expect(state.isRunning && state.isTunRunning, isTrue);
+    },
+  );
+
+  test(
     'elevation handoff waits for native cleanup and preserves TUN intent',
     () async {
       final service = _FakeProxyService();
@@ -672,6 +743,9 @@ class _FakeProxyService extends ProxyService {
   var lastTunFakeIp = false;
   var lastTunDnsServer = '';
   List<String> lastBypassProcesses = [];
+  @override
+  bool supportsLiveTunDnsSwitch = false;
+  int setTunDnsResult = ProxyResult.ok;
   var _running = false;
   var _tunRunning = false;
   String? _error;
@@ -736,6 +810,17 @@ class _FakeProxyService extends ProxyService {
   int setTunBypassProcesses(List<String> processes) {
     calls.add('setTunBypassProcesses');
     lastBypassProcesses = List.of(processes);
+    return ProxyResult.ok;
+  }
+
+  @override
+  int setTunDnsServer(String server) {
+    calls.add('setTunDnsServer:$server');
+    if (setTunDnsResult != ProxyResult.ok) {
+      _error = 'simulated live DNS update failure';
+      return setTunDnsResult;
+    }
+    lastTunDnsServer = server;
     return ProxyResult.ok;
   }
 

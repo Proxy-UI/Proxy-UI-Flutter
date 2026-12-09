@@ -396,6 +396,28 @@ class ProxyService {
     }
   }
 
+  /// Whether [setTunDnsServer] can update an active TUN session without
+  /// reconnecting. Older native libraries return [ProxyResult.alreadyRunning],
+  /// which callers handle by falling back to a full restart.
+  bool get supportsLiveTunDnsSwitch => true;
+
+  /// Update the proxied TUN DNS resolver in place. An empty [server] restores
+  /// the native sequential fallback chain.
+  int setTunDnsServer(String server) {
+    if (_operations.isBusy || _operations.isClosed) {
+      return ProxyResult.runtimeError;
+    }
+    final handle = _handle;
+    if (handle == null || handle == nullptr) return ProxyResult.notRunning;
+    final trimmed = server.trim();
+    final pointer = trimmed.isEmpty ? nullptr : trimmed.toNativeUtf8();
+    try {
+      return _ffi.proxySetTunDnsServer(handle, pointer);
+    } finally {
+      if (pointer != nullptr) calloc.free(pointer);
+    }
+  }
+
   bool get supportsLiveTunSwitch => Platform.isWindows;
 
   static Future<int> _nativeCode(
