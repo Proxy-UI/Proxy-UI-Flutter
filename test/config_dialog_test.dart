@@ -5,6 +5,7 @@ import 'package:proxy_ui/l10n/app_language.dart';
 import 'package:proxy_ui/src/models/proxy_config.dart';
 import 'package:proxy_ui/src/models/upstream_endpoint.dart';
 import 'package:proxy_ui/src/providers/proxy_provider.dart';
+import 'package:proxy_ui/src/screens/dashboard_page.dart';
 import 'package:proxy_ui/src/services/desktop_settings.dart';
 import 'package:proxy_ui/src/widgets/config_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -138,6 +139,103 @@ void main() {
     await tester.tap(find.byType(SwitchListTile).first);
     await tester.pump();
     expect(find.text('Applying reconnects the proxy.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('ConfigDialog switches TUN DNS presets live', (tester) async {
+    final service = FakeProxyService();
+    late ProxyState state;
+    await tester.runAsync(() async {
+      state = ProxyState(service: service);
+      while (!state.isInitialized) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      state.updateConfig(
+        ProxyConfigModel(serverHost: 'old.example', setSystemProxy: false),
+      );
+      await state.start();
+      await state.setTunEnabled(true);
+    });
+    addTearDown(state.dispose);
+    service.calls.clear();
+
+    await _open(tester, state);
+    final dnsField = tester.widget<TextField>(
+      find.byKey(const Key('tunDnsServerField')),
+    );
+    expect(dnsField.decoration?.hintText, '223.5.5.5');
+    expect(_field(tester, 'tunDnsServerField'), isEmpty);
+
+    final cloudflareChip = find.byKey(const Key('tun-dns-preset-cloudflare'));
+    await tester.ensureVisible(cloudflareChip);
+    await tester.tap(cloudflareChip);
+    await tester.pump();
+    expect(_field(tester, 'tunDnsServerField'), '1.1.1.1');
+    // Live DNS switching does not reconnect the running proxy or TUN.
+    expect(find.byKey(const Key('apply-impact')), findsNothing);
+
+    await tester.tap(find.text('Apply configuration'));
+    await tester.pumpAndSettle();
+    expect(state.config.tunDnsServer, '1.1.1.1');
+    expect(service.calls, ['dns 1.1.1.1']);
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('Dashboard quick-switches TUN DNS presets live', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+
+    final service = FakeProxyService();
+    late ProxyState state;
+    await tester.runAsync(() async {
+      state = ProxyState(service: service);
+      while (!state.isInitialized) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      state.updateConfig(
+        ProxyConfigModel(
+          serverHost: 'old.example',
+          tunDnsServer: '1.1.1.1',
+          setSystemProxy: false,
+        ),
+      );
+      await state.start();
+      await state.setTunEnabled(true);
+    });
+    addTearDown(state.dispose);
+    service.calls.clear();
+
+    await tester.pumpWidget(
+      ToastificationWrapper(
+        child: MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: state),
+            ChangeNotifierProvider(create: (_) => DesktopSettings()),
+          ],
+          child: MaterialApp(
+            locale: const Locale('en'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(body: DashboardPage(onOpenNodes: (_) {})),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('DNS · Cloudflare (1.1.1.1)'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('tun-dns-menu-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('tun-dns-menu-defaultFallback')));
+    await tester.pumpAndSettle();
+    expect(state.config.tunDnsServer, isEmpty);
+    expect(service.calls, ['dns ']);
+    expect(find.text('DNS · Default fallback'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
     await tester.pumpWidget(const SizedBox());
   });
 }

@@ -65,7 +65,9 @@ void main() {
           for (final fakeIp in [0, 1]) {
             config.ref.tunFakeIp = fakeIp;
             expect(startV8(handle, config), ProxyResult.ok);
-            expect(setDns(handle, resolver), ProxyResult.alreadyRunning);
+            expect(setDns(handle, invalidResolver), ProxyResult.invalidParam);
+            expect(setDns(handle, resolver), ProxyResult.ok);
+            expect(setDns(handle, nullptr), ProxyResult.ok);
             expect(isTunRunning(handle), 0);
             expect(stop(handle), ProxyResult.ok);
           }

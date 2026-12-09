@@ -960,7 +960,25 @@
   "secureTransport": "Use v3 transport",
   "secureTransportDescription": "Native proxy sessions are always encrypted. V3 uses separate direction keys without an extra handshake round trip; upgrade every node first. Off uses the encrypted legacy protocol.",
   "tunDnsServer": "TUN DNS resolver IP",
-  "tunDnsServerDescription": "Leave blank to use Cloudflare (1.1.1.1) through the proxy. On desktop, DNS owned by excluded processes uses the physical interface and prefers AliDNS and Tencent DNS. Shared system DNS queries without a matching exclusion stay proxied. Existing settings are preserved. Reconnect to apply.",
+  "tunDnsServerDescription": "Leave blank to use the default ordered fallback (223.5.5.5 → 119.29.29.29 → 223.6.6.6 → 8.8.8.8 → 1.1.1.1) through the proxy, or pick a resolver to pin it. Changes apply live while TUN is running. On desktop, DNS owned by excluded processes uses the physical interface.",
+  "tunDnsQuickSwitchTooltip": "Switch TUN DNS",
+  "tunDnsPresetDefault": "Default fallback",
+  "tunDnsPresetDefaultChain": "223.5.5.5 → 119.29.29.29 → 223.6.6.6 → 8.8.8.8 → 1.1.1.1",
+  "tunDnsPresetCloudflare": "Cloudflare (1.1.1.1)",
+  "tunDnsPresetGoogle": "Google (8.8.8.8)",
+  "tunDnsPresetQuad9": "Quad9 (9.9.9.9)",
+  "tunDnsPresetAliDns": "AliDNS (223.5.5.5)",
+  "tunDnsPresetDnspod": "DNSPod (119.29.29.29)",
+  "tunDnsCustom": "Custom DNS…",
+  "tunDnsFakeIpActive": "Fake-IP (turn off Fake-IP to choose DNS)",
+  "tunDnsSwitchedTo": "Switched TUN DNS to {resolver}",
+  "@tunDnsSwitchedTo": {
+    "placeholders": {
+      "resolver": {
+        "type": "String"
+      }
+    }
+  },
   "invalidTunDnsServer": "Enter a valid IPv4 or IPv6 DNS resolver address.",
   "tunFakeIp": "TUN Fake-IP DNS",
   "tunFakeIpDescription": "Use virtual addresses so the proxy server resolves hostnames. Recommended on iOS for nodes without IPv6. When off, DNS returns real addresses. Reconnect to apply.",

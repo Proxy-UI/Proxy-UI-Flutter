@@ -215,3 +215,41 @@ String captureStatusLabel(BuildContext context, ProxyState state) {
       ? strings.deviceTrafficIsNotCaptured
       : strings.systemTrafficCaptureIsOff;
 }
+
+/// Localized display name for one [TunDnsPreset].
+String tunDnsPresetLabel(AppLocalizations strings, TunDnsPreset preset) =>
+    switch (preset) {
+      TunDnsPreset.defaultFallback => strings.tunDnsPresetDefault,
+      TunDnsPreset.cloudflare => strings.tunDnsPresetCloudflare,
+      TunDnsPreset.google => strings.tunDnsPresetGoogle,
+      TunDnsPreset.quad9 => strings.tunDnsPresetQuad9,
+      TunDnsPreset.aliDns => strings.tunDnsPresetAliDns,
+      TunDnsPreset.dnspod => strings.tunDnsPresetDnspod,
+    };
+
+/// Short description of the active TUN DNS resolver for dashboard display.
+String activeTunDnsLabel(AppLocalizations strings, ProxyConfigModel config) {
+  if (config.tunFakeIp) return 'Fake-IP';
+  final preset = TunDnsPreset.fromAddress(config.tunDnsServer);
+  if (preset != null) return tunDnsPresetLabel(strings, preset);
+  return config.tunDnsServer.trim();
+}
+
+/// Switch TUN DNS to [address] and show a confirmation or error toast.
+Future<void> selectTunDnsServer(BuildContext context, String address) async {
+  final state = context.read<ProxyState>();
+  final strings = context.l10n;
+  final trimmed = address.trim();
+  if (trimmed == state.config.tunDnsServer) return;
+  final ok = await state.updateTunDnsServer(trimmed);
+  if (!context.mounted) return;
+  if (!ok) {
+    ToastUtils.showError(state.lastError ?? strings.invalidTunDnsServer);
+    return;
+  }
+  final label = switch (TunDnsPreset.fromAddress(trimmed)) {
+    final preset? => tunDnsPresetLabel(strings, preset),
+    null => trimmed,
+  };
+  ToastUtils.showSuccess(strings.tunDnsSwitchedTo(label));
+}

@@ -36,6 +36,12 @@ class FakeProxyService extends ProxyService {
   @override
   bool supportsLiveTunSwitch = false;
 
+  /// Whether TUN DNS can be updated without restarting capture.
+  @override
+  bool supportsLiveTunDnsSwitch = true;
+
+  int setTunDnsResult = ProxyResult.ok;
+
   /// What [switchUpstream] answers, and the runtime's reason when it refuses.
   int switchResult = ProxyResult.ok;
   String? switchError;
@@ -100,6 +106,12 @@ class FakeProxyService extends ProxyService {
     calls.add('stop');
     _running = _tunRunning = false;
     return ProxyResult.ok;
+  }
+
+  @override
+  int setTunDnsServer(String server) {
+    calls.add('dns $server');
+    return setTunDnsResult;
   }
 
   @override
