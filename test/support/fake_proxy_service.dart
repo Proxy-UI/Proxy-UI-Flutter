@@ -51,6 +51,8 @@ class FakeProxyService extends ProxyService {
   @override
   void setLogLevel(int level) {}
   @override
+  Future<void> initializePlatform() async {}
+  @override
   Future<void> restoreSystemSettings() async {}
 
   @override

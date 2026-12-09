@@ -285,10 +285,15 @@ class UpdateController extends ChangeNotifier {
           _set(UpdateStage.saved);
           return;
         }
-        await MacBundleUpdate.handOff(staged, bundle, pid);
+        final handoff = await MacBundleUpdate.handOff(staged, bundle, pid);
         _set(UpdateStage.installing);
-        await quit();
-        // Still here: quitting failed and the helper will give up untouched.
+        try {
+          await quit();
+        } finally {
+          // Reached only if graceful shutdown returned or failed. Prevent a
+          // pending helper from replacing the bundle after an unrelated exit.
+          await handoff.cancel();
+        }
         throw const UpdateException(
           UpdateFailure.install,
           'The app did not quit',

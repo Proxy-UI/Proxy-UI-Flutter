@@ -108,6 +108,23 @@ Future<ProcessResult> _run(String executable, List<String> arguments) async {
   return result;
 }
 
+/// Pending macOS bundle swap helper waiting for the outgoing process to exit.
+class MacUpdateHandoff {
+  MacUpdateHandoff._(this.directory);
+
+  final Directory directory;
+
+  File get cancelFile => File('${directory.path}/cancel-update');
+
+  Future<void> cancel() async {
+    try {
+      await cancelFile.writeAsString('cancelled', flush: true);
+    } catch (_) {
+      // The temporary work directory may already have been removed.
+    }
+  }
+}
+
 /// macOS: the new bundle comes out of the signed, notarized disk image and
 /// replaces the running one once the app has quit.
 abstract final class MacBundleUpdate {
@@ -227,16 +244,22 @@ abstract final class MacBundleUpdate {
   }
 
   /// Start a helper that, once process [pid] has exited, swaps [staged] in
-  /// for [target] and opens it. If the app never exits the helper gives up
-  /// and leaves everything as it was; if the swap fails it puts the old
-  /// bundle back.
-  static Future<void> handOff(
+  /// for [target] and opens it inside the logged-in user's Aqua GUI session.
+  /// If [MacUpdateHandoff.cancel] is written before [pid] exits, or the app
+  /// never exits, the helper gives up and leaves everything untouched; if the
+  /// swap fails it puts the old bundle back.
+  static Future<MacUpdateHandoff> handOff(
     Directory staged,
     Directory target,
     int pid, {
     bool reopen = true,
   }) async {
-    final script = File('${staged.parent.path}/install-update.sh');
+    final work = staged.parent;
+    final handoff = MacUpdateHandoff._(work);
+    if (await handoff.cancelFile.exists()) {
+      await handoff.cancelFile.delete();
+    }
+    final script = File('${work.path}/install-update.sh');
     await script.writeAsString(_macScript);
     await Process.start('/bin/bash', [
       script.path,
@@ -244,16 +267,26 @@ abstract final class MacBundleUpdate {
       target.path,
       staged.path,
       reopen ? '1' : '0',
+      handoff.cancelFile.path,
     ], mode: ProcessStartMode.detached);
+    return handoff;
   }
 
   static const String _macScript = r'''
 #!/bin/bash
-pid="$1"; target="$2"; staged="$3"; reopen="$4"
+pid="$1"; target="$2"; staged="$3"; reopen="$4"; cancel="$5"
 for _ in $(seq 1 600); do
+  if [ -n "$cancel" ] && [ -e "$cancel" ]; then
+    rm -f "$cancel" "$0"
+    exit 0
+  fi
   kill -0 "$pid" 2>/dev/null || break
   sleep 0.2
 done
+if [ -n "$cancel" ] && [ -e "$cancel" ]; then
+  rm -f "$cancel" "$0"
+  exit 0
+fi
 kill -0 "$pid" 2>/dev/null && exit 1
 previous="$target.previous-$$"
 if mv "$target" "$previous"; then
@@ -263,7 +296,10 @@ if mv "$target" "$previous"; then
     mv "$previous" "$target"
   fi
 fi
-[ "$reopen" = 1 ] && open "$target"
+if [ "$reopen" = 1 ]; then
+  uid="$(/usr/bin/id -u)"
+  /bin/launchctl asuser "$uid" /usr/bin/open "$target" || /usr/bin/open "$target"
+fi
 rm -f "$0"
 ''';
 }
