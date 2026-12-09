@@ -11,6 +11,7 @@ import 'package:proxy_ui/l10n/app_language.dart';
 import 'package:proxy_ui/src/updates/release_manifest.dart';
 import 'package:proxy_ui/src/updates/update_controller.dart';
 import 'package:proxy_ui/src/updates/update_dialog.dart';
+import 'package:proxy_ui/src/updates/update_installers.dart';
 
 Map<String, Object> asset(
   String name,
@@ -330,5 +331,64 @@ void main() {
       );
       update.dispose();
     });
+  });
+
+  group('MacBundleUpdate.handOff', () {
+    test('replaces target bundle after monitored process exits', () async {
+      final dir = await Directory.systemTemp.createTemp('mac-handoff-ok-');
+      addTearDown(() => dir.delete(recursive: true));
+
+      final target = Directory('${dir.path}/CipherRelay.app');
+      final staged = Directory('${dir.path}/work/CipherRelay.app');
+      await target.create(recursive: true);
+      await staged.create(recursive: true);
+      await File('${target.path}/version.txt').writeAsString('old');
+      await File('${staged.path}/version.txt').writeAsString('new');
+
+      final sleeper = await Process.start('/bin/sleep', ['0.3']);
+      await MacBundleUpdate.handOff(staged, target, sleeper.pid, reopen: false);
+      await sleeper.exitCode;
+
+      for (var i = 0; i < 40; i++) {
+        if (await File('${target.path}/version.txt').readAsString() == 'new') {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(await File('${target.path}/version.txt').readAsString(), 'new');
+    }, skip: Platform.isWindows ? 'POSIX shell script test' : false);
+
+    test(
+      'cancelling handOff aborts bundle replacement if quit fails',
+      () async {
+        final dir = await Directory.systemTemp.createTemp(
+          'mac-handoff-cancel-',
+        );
+        addTearDown(() => dir.delete(recursive: true));
+
+        final target = Directory('${dir.path}/CipherRelay.app');
+        final staged = Directory('${dir.path}/work/CipherRelay.app');
+        await target.create(recursive: true);
+        await staged.create(recursive: true);
+        await File('${target.path}/version.txt').writeAsString('old');
+        await File('${staged.path}/version.txt').writeAsString('new');
+
+        final sleeper = await Process.start('/bin/sleep', ['1']);
+        final handoff = await MacBundleUpdate.handOff(
+          staged,
+          target,
+          sleeper.pid,
+          reopen: false,
+        );
+        await handoff.cancel();
+        sleeper.kill();
+        await sleeper.exitCode;
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+
+        expect(await File('${target.path}/version.txt').readAsString(), 'old');
+        expect(await staged.exists(), isTrue);
+      },
+      skip: Platform.isWindows ? 'POSIX shell script test' : false,
+    );
   });
 }

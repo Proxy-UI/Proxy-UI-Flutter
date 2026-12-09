@@ -736,6 +736,9 @@ class _FakeProxyService extends ProxyService {
   var lastLocalOnly = false;
   var lastSetSystemProxy = false;
   @override
+  Future<void> initializePlatform() async {}
+
+  @override
   Future<void> restoreSystemSettings() async {
     calls.add("restore");
   }

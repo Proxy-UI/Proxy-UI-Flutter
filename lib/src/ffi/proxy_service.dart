@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
@@ -170,7 +171,17 @@ Map<String, Object> tunDnsStartFields(String tunDnsServer) => {
 /// High-level proxy service wrapping FFI calls.
 class ProxyService {
   Stream<void> get connectionChanges => const Stream<void>.empty();
-  Future<void> initializePlatform() async {}
+  Future<void> initializePlatform() async {
+    if (!Platform.environment.containsKey('FLUTTER_TEST') &&
+        (Platform.isMacOS || Platform.isLinux || Platform.isWindows)) {
+      try {
+        await Isolate.run(() => ProxyFFI().proxyRestoreSystemProxy());
+      } catch (_) {
+        // Test harnesses without a staged native library remain operational.
+      }
+    }
+  }
+
   static const int defaultLogLevel = 2;
 
   final ProxyFFI _ffi = ProxyFFI();
