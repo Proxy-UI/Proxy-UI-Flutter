@@ -15,6 +15,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/node_badges.dart';
 import '../../widgets/planet_glyph.dart';
 import '../proxy_controls.dart';
+import '../routing/route_details.dart';
 import 'galaxy/galaxy_model.dart';
 import 'node_actions.dart';
 import 'node_socks5_link.dart';
@@ -175,7 +176,9 @@ class _HomeDetails extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         Text(
-          context.l10n.homeDetail,
+          state.websiteRules.defaultId == null
+              ? context.l10n.homeDetail
+              : context.l10n.routeStatsHint,
           style: Theme.of(context).textTheme.bodyMedium,
         ),
         const SizedBox(height: 16),
@@ -183,9 +186,12 @@ class _HomeDetails extends StatelessWidget {
           label: context.l10n.localPort,
           value: '127.0.0.1:${state.config.localPort}',
         ),
+        RouteSummary(state),
         if (state.config.serverHost.isNotEmpty)
           _InfoRow(
-            label: context.l10n.server,
+            label: state.websiteRules.graphs.isEmpty
+                ? context.l10n.server
+                : context.l10n.routeBaseServer,
             value: endpointLabel(
               state.config.serverHost,
               state.config.serverPort,
@@ -478,6 +484,7 @@ class _NodeDetails extends StatelessWidget {
               ),
           ],
         ),
+        RouteSummary(state, node: info),
         if (both) ...[
           const SizedBox(height: 12),
           _CarrierTiles(node: info, enabled: !actions.testingMany),

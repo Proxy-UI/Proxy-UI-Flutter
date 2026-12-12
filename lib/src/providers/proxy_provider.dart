@@ -251,6 +251,12 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
+  void _setRunning(bool value) {
+    if (_isRunning == value) return;
+    _isRunning = value;
+    if (!_isDisposed) websiteRules.listenerChanged(value);
+  }
+
   void _reconcileConnection({bool forceNotify = false}) {
     if (_isDisposed || _isProxyTransitioning || _isTunBusy) return;
     final running = _service.isRunning;
@@ -258,7 +264,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
     final connectionChanged =
         running != _isRunning || tunRunning != _isTunRunning;
     final lostCapture = _isTunRunning && !tunRunning;
-    _isRunning = running;
+    _setRunning(running);
     if (!running) _localOnly = false;
     _isTunRunning = tunRunning;
     if (lostCapture) {
@@ -580,7 +586,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
       _lastError = error.toString();
       return false;
     } finally {
-      _isRunning = _service.isRunning;
+      _setRunning(_service.isRunning);
       _isTunRunning = _service.isTunRunning;
       _isProxyTransitioning = false;
       _safeNotifyListeners();
@@ -749,7 +755,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
       final result = await _startService(_config);
 
       if (result == ProxyResult.ok) {
-        _isRunning = true;
+        _setRunning(true);
         if (BuildCapabilities.usesPacketTunnel) {
           _isTunRunning = _service.isTunRunning;
         }
@@ -1037,7 +1043,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
         _lastError = _service.lastError ?? ProxyResult.message(result);
         return false;
       }
-      _isRunning = false;
+      _setRunning(false);
       _isTunRunning = false;
       return true;
     } finally {
@@ -1071,7 +1077,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
       // shutdown.
       final result = await _service.stop();
       if (result == ProxyResult.ok || result == ProxyResult.notRunning) {
-        _isRunning = false;
+        _setRunning(false);
         _isTunRunning = false;
         _localOnly = false;
         if (_config.tunEnabled) {
@@ -1790,7 +1796,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
       await _saveConfig();
       return false;
     } finally {
-      _isRunning = _service.isRunning;
+      _setRunning(_service.isRunning);
       _isTunRunning = _service.isTunRunning;
       _isProxyTransitioning = false;
       _safeNotifyListeners();
@@ -1841,7 +1847,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
       _lastError = appStrings.failedToSwitchUpstream(error.toString());
       return false;
     } finally {
-      _isRunning = _service.isRunning;
+      _setRunning(_service.isRunning);
       _isTunRunning = _service.isTunRunning;
       _isTunBusy = false;
       _isProxyTransitioning = false;

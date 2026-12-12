@@ -39,12 +39,34 @@ Background canvases cannot start new backdrop, flag or sprite renders.
 Stable localized text and cached scenes prevent unrelated provider updates
 from invalidating the map.
 
+## Route flow
+
+The flow view appears for an assigned graph. It defers the catalogue layout
+until the user opens the catalogue or inspects a node. The static sky has its
+own repaint boundary and releases the rendered backdrop when hidden. Flow
+lines use a separate painter. Flags, labels and hit targets are regular
+accessible widgets. A viewport shows at most seven endpoint rows. More pins
+and graphs are paged, and the graph filter can jump directly to a named graph.
+
+Visible consumers share one one-second sample from the native worker.
+A lightweight `site_rules` request with `action: traffic` reads only activity
+for graphs with open or recent selections. The UI compares graph ID, node ID,
+host, port, carrier and counts before notifying the flow views. Equal samples
+do not rebuild the map or schedule a frame. No per-packet event crosses FFI.
+The sampler stops when the listener stops or the last foreground consumer
+leaves. Late results from a previous edit or listener are ignored. A 0.7.x
+library can show configured pins without advertising observed selections.
+
+`test/route_traffic_test.dart` covers shared polling, idle frames, backgrounding,
+late reads, the full 64 × 8 profile on a narrow screen, a stale pin, navigation
+and preserving a draft server address while editing a graph.
+
 ## Repeatable checks
 
 From `ui/flutter`:
 
 ```sh
-fvm flutter test test/galaxy_geometry_test.dart test/galaxy_render_lifecycle_test.dart test/galaxy_cache_test.dart test/planet_atlas_test.dart test/home_render_lifecycle_test.dart
+fvm flutter test test/route_traffic_test.dart test/galaxy_geometry_test.dart test/galaxy_render_lifecycle_test.dart test/galaxy_cache_test.dart test/planet_atlas_test.dart test/home_render_lifecycle_test.dart
 fvm flutter test tool/render_galaxy_test.dart
 ```
 

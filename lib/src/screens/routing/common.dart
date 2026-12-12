@@ -6,6 +6,7 @@ import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
 import '../../services/website_rules.dart';
 import '../../widgets/node_badges.dart';
+import 'pin_info.dart';
 
 String routeError(AppLocalizations s, WebsiteRuleError error) =>
     switch (error) {
@@ -202,10 +203,7 @@ class HopLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final current = state.nodes
-        .where((n) => n.nodeId == node.nodeId)
-        .firstOrNull;
-    final country = current == null ? '' : state.effectiveCountry(current);
+    final country = pinCountry(state, pinNode(state, node), node);
     return Row(
       children: [
         CountryFlagBadge(code: country, size: 23),

@@ -201,6 +201,40 @@ void main() {
     },
   );
 
+  testWidgets('new graph restores a lost IME during dialog entry', (
+    tester,
+  ) async {
+    await showRules(tester, _Rules(routing: true));
+    await tester.tap(find.text('New graph'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    final editor = tester.state<EditableTextState>(find.byType(EditableText));
+    expect(editor.widget.focusNode.hasFocus, isTrue);
+    // The platform can close the initial input connection as the new route
+    // takes focus. A second tap must not be necessary to start typing.
+    tester.testTextInput.closeConnection();
+    await tester.pumpAndSettle();
+    expect(editor.widget.focusNode.hasFocus, isTrue);
+    tester.testTextInput.enterText('Work');
+    await tester.pump();
+    expect(find.text('Work'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    // Opening the picker during entry must not transfer focus back to
+    // the empty name when the first route finishes animating.
+    await tester.tap(find.text('New graph'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 75));
+    await tester.tap(find.text('Add node'));
+    await tester.pumpAndSettle();
+    tester.testTextInput.enterText('203.0.113.10');
+    await tester.pump();
+    final fields = tester.widgetList<EditableText>(find.byType(EditableText));
+    expect(fields.first.controller.text, isEmpty);
+    expect(fields.last.controller.text, '203.0.113.10');
+  });
+
   testWidgets(
     'mobile route editor preserves priority through binding and pause',
     (tester) async {
@@ -219,7 +253,21 @@ void main() {
       }
 
       await tap(find.text('New graph'));
-      await tester.enterText(find.byType(TextField), 'Work');
+      // enterText(finder, ...) would explicitly focus the field and hide a
+      // missed keyboard connection on the very first dialog.
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'gong',
+          selection: TextSelection.collapsed(offset: 4),
+          composing: TextRange(start: 0, end: 4),
+        ),
+      );
+      await tester.pump();
+      tester.testTextInput.enterText('工作');
+      await tester.pump();
+      expect(find.text('工作'), findsOneWidget);
       for (final address in ['203.0.113.10', '198.51.100.25']) {
         await tap(find.text('Add node'));
         await tester.enterText(find.byType(TextField).last, address);
@@ -236,6 +284,7 @@ void main() {
       await tap(find.byTooltip('Move up').last);
       await tap(find.text('Save'));
       final graph = service.graphs.values.single;
+      expect(graph['name'], '工作');
       expect(service.defaultId, graph['id']);
       expect((graph['chain'] as List).map((n) => n['host']), [
         '198.51.100.25',

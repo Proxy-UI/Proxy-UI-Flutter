@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../ffi/proxy_service.dart';
 import '../models/route_graph.dart';
+import '../models/route_traffic.dart';
 import '../models/website_rule.dart';
 
 enum WebsiteRuleError {
@@ -40,6 +43,94 @@ class WebsiteRules extends ChangeNotifier {
   int _revision = 0;
   WebsiteRuleError? _loadError;
   bool _disposed = false;
+
+  final _traffic = ValueNotifier<RouteTraffic>(const RouteTraffic());
+  ValueListenable<RouteTraffic> get traffic => _traffic;
+  Map<FlowKey, RouteCounts>? _flows;
+  bool? _canSample;
+  bool _running = false;
+  int _views = 0;
+  Timer? _timer;
+  bool _sampling = false;
+
+  /// A dashboard, a map and an open details dialog share one poll. The
+  /// listener transition invalidates even a response already in flight.
+  void listenerChanged(bool running) {
+    if (_disposed || running == _running) return;
+    _running = running;
+    _flows = null;
+    _publishTraffic();
+    _syncTimer();
+  }
+
+  void watchTraffic() {
+    if (_disposed || ++_views != 1) return;
+    if (!_loaded || (_graphs.isNotEmpty && _canSample == null)) {
+      unawaited(refresh());
+    } else {
+      _syncTimer();
+    }
+  }
+
+  void unwatchTraffic() {
+    if (_disposed) return;
+    --_views;
+    _syncTimer();
+  }
+
+  void _syncTimer({bool sampled = false}) {
+    if (!_running ||
+        _views == 0 ||
+        !_traffic.value.hasRoutes ||
+        _canSample != true) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    if (_timer != null) return;
+    _timer = Timer.periodic(const Duration(seconds: 1), _sample);
+    if (!sampled) unawaited(_sample(_timer!));
+  }
+
+  Future<void> _sample(Timer source) async {
+    if (_sampling || _refreshing || _busy || _disposed) return;
+    _sampling = true;
+    final revision = _revision;
+    Map<FlowKey, RouteCounts>? next;
+    try {
+      final result = await _service.websiteRules({'action': 'traffic'});
+      if (result['Ok'] case {'graphs': final List rows}) {
+        next = parseFlows(rows);
+      }
+    } catch (_) {
+      // Show unavailable instead of keeping old connections alive.
+    } finally {
+      _sampling = false;
+    }
+    if (_disposed ||
+        source != _timer ||
+        revision != _revision ||
+        mapEquals(_flows, next)) {
+      return;
+    }
+    _flows = next;
+    _publishTraffic();
+    // The last stream can outlive removal of the graph's website rule.
+    if (!_traffic.value.hasRoutes) {
+      _syncTimer();
+      _notify();
+    }
+  }
+
+  void _publishTraffic() {
+    _traffic.value = RouteTraffic.project(
+      _graphs,
+      _defaultId,
+      _rules,
+      _flows,
+      running: _running,
+    );
+  }
 
   List<WebsiteRule> get rules => _rules;
   List<RouteGraph> get graphs => _graphs;
@@ -153,6 +244,11 @@ class WebsiteRules extends ChangeNotifier {
     if (json['status'] case final Map data) {
       _status = RouteStatus.fromJson(data, json['events'] as List? ?? const []);
       _supportsRouting = true;
+      final rows = data['graphs'] as List;
+      if (rows.isNotEmpty) {
+        _canSample = (rows.first as Map).containsKey('flows');
+      }
+      _flows = _running && _canSample == true ? parseFlows(rows) : null;
     }
     _rules = rules;
     _graphs = graphs;
@@ -161,6 +257,11 @@ class WebsiteRules extends ChangeNotifier {
     _loaded = true;
     _loadError = null;
     _revision++;
+    _publishTraffic();
+    _syncTimer(sampled: json['status'] is Map);
+    if (_views != 0 && _graphs.isNotEmpty && _canSample == null) {
+      unawaited(refresh());
+    }
     _notify();
   }
 
@@ -194,6 +295,8 @@ class WebsiteRules extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _timer?.cancel();
+    _traffic.dispose();
     super.dispose();
   }
 }

@@ -8,6 +8,17 @@ import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
 import '../../services/website_rules.dart';
 import 'common.dart';
+import 'pin_info.dart';
+
+Future<String?> showGraphEditor(
+  BuildContext context,
+  ProxyState state, [
+  RouteGraph? graph,
+]) => showDialog<String>(
+  context: context,
+  requestFocus: true,
+  builder: (_) => GraphEditor(state: state, graph: graph),
+);
 
 class GraphEditor extends StatefulWidget {
   const GraphEditor({super.key, required this.state, this.graph});
@@ -21,6 +32,8 @@ class GraphEditor extends StatefulWidget {
 class _GraphEditorState extends State<GraphEditor> {
   WebsiteRules get store => widget.state.websiteRules;
   late final _name = TextEditingController(text: widget.graph?.name);
+  final _nameFocus = FocusNode(debugLabel: 'New route graph name');
+  Animation<double>? _opening;
   late final _chain = <NodeTarget>[...?widget.graph?.chain];
   late int _timeout = widget.graph?.timeoutMs ?? 3000;
   late bool _default = widget.graph == null
@@ -30,7 +43,31 @@ class _GraphEditorState extends State<GraphEditor> {
   WebsiteRuleError? _error;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.graph != null || _opening != null) return;
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null || animation.isCompleted) return;
+    _opening = animation..addStatusListener(_onEntry);
+  }
+
+  void _onEntry(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    _opening?.removeStatusListener(_onEntry);
+    // The platform may disconnect the first IME client during the route
+    // transition. Only reclaim an empty dialog, never another control.
+    if (_name.text.isEmpty &&
+        _chain.isEmpty &&
+        _nameFocus.enclosingScope?.hasPrimaryFocus == true &&
+        ModalRoute.isCurrentOf(context) == true) {
+      _nameFocus.requestFocus();
+    }
+  }
+
+  @override
   void dispose() {
+    _opening?.removeStatusListener(_onEntry);
+    _nameFocus.dispose();
     _name.dispose();
     super.dispose();
   }
@@ -135,11 +172,6 @@ class _GraphEditorState extends State<GraphEditor> {
     final compact = MediaQuery.sizeOf(context).width < 520;
     final pinned = graph != null && store.defaultId == graph.id;
     final referenced = graph != null && store.referenced(graph.id);
-    final canSave =
-        !_busy &&
-        _chain.isNotEmpty &&
-        _name.text.trim().isNotEmpty &&
-        utf8.encode(_name.text.trim()).length <= 256;
     final times = ({1000, 2000, 3000, 5000, 8000, 10000, _timeout}.toList()
       ..sort());
     return AlertDialog(
@@ -154,6 +186,7 @@ class _GraphEditorState extends State<GraphEditor> {
           children: [
             TextField(
               controller: _name,
+              focusNode: _nameFocus,
               enabled: !_busy,
               autofocus: graph == null,
               maxLength: 64,
@@ -162,7 +195,9 @@ class _GraphEditorState extends State<GraphEditor> {
                 prefixIcon: const Icon(Icons.account_tree_outlined),
                 counterText: '',
               ),
-              onChanged: (_) => setState(() => _error = null),
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
             ),
             if (graph != null) ...[
               const SizedBox(height: 6),
@@ -271,7 +306,22 @@ class _GraphEditorState extends State<GraphEditor> {
           onPressed: _busy ? null : () => Navigator.pop(context),
           child: Text(s.cancel),
         ),
-        FilledButton(onPressed: canSave ? _save : null, child: Text(s.save)),
+        ValueListenableBuilder(
+          valueListenable: _name,
+          child: Text(s.save),
+          builder: (context, value, child) {
+            final name = value.text.trim();
+            final canSave =
+                !_busy &&
+                _chain.isNotEmpty &&
+                name.isNotEmpty &&
+                (name.length * 3 <= 256 || utf8.encode(name).length <= 256);
+            return FilledButton(
+              onPressed: canSave ? _save : null,
+              child: child,
+            );
+          },
+        ),
       ],
     );
   }
@@ -298,15 +348,7 @@ class _HopEditor extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.l10n;
     final theme = Theme.of(context);
-    final available = state.nodes
-        .where((n) => n.nodeId == node.nodeId)
-        .firstOrNull;
-    final stale =
-        state.nodes.isNotEmpty &&
-        (available == null ||
-            !state
-                .endpointsOf(available)
-                .any((e) => e.label == node.endpoint.label));
+    final stale = state.nodes.isNotEmpty && pinNode(state, node) == null;
     final label = InkWell(
       onTap: onTap,
       child: Padding(

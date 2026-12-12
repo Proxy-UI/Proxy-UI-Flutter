@@ -23,7 +23,7 @@ concurrency:
 
 env:
   # The native repository also tests the new FFI from source before release.
-  LIB_VERSION: '0.6.22'
+  LIB_VERSION: '0.7.0'
   FLUTTER_VERSION: '3.47.8'
 
 jobs:
