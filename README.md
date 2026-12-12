@@ -63,6 +63,19 @@ You can make a graph the default for unmatched sites. A domain or `*.example.org
 When setup fails, the next eligible node takes over. If all nodes fail the connection stops.
 Existing streams and application data are never replayed. Clear the default to restore the usual upstream and automatic routing policy.
 
+**Route flow** (2.2.0 with native 0.8.0) shows this device, the named graphs and
+the exits they used. The desktop dashboard and the node map share one sample per
+second while visible. Wider lines and larger planets mean more successful TCP stream
+selections in the last 60 seconds. A ring marks an open stream, including one that
+started earlier. Dotted paths show the configured order on graphs with no observed
+traffic. Choose **All nodes** to return to the catalogue. The phone dashboard opens
+the map from the node map button.
+
+Tap a graph to see its website bindings, timeout, ordered pins and counts. Tap an
+exit for its node details. **Proxy Configuration** shows the graph separately from
+the ordinary server. Editing the graph from there keeps unsaved server changes.
+New graph names accept keyboard and IME input as soon as the dialog opens.
+
 **Scheduler** shows the next check, the latest result and recent recoveries.
 The native listener monitors graphs with open connections or recent traffic, sharing checks across matching endpoints.
 It checks every 30 seconds by default, retries failures after 10 seconds and retires idle graphs after five minutes.

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/proxy_provider.dart';
+import '../screens/routing/route_details.dart';
 import '../models/proxy_config.dart';
 import '../models/upstream_endpoint.dart';
 import '../screens/proxy_controls.dart';
@@ -316,15 +317,21 @@ class _ConfigDialogState extends State<ConfigDialog> {
                                 ? null
                                 : (value) => setState(() => _weGame = value),
                           ),
+                        RouteSummary(state, settings: true),
                         // Server section. The carrier sits in the heading:
                         // it belongs to the server, TCP unless asked.
                         const SizedBox(height: 12),
                         Row(
                           children: [
                             Expanded(
-                              child: Text(
-                                context.l10n.server,
-                                style: theme.textTheme.titleSmall,
+                              child: ListenableBuilder(
+                                listenable: state.websiteRules,
+                                builder: (context, _) => Text(
+                                  state.websiteRules.graphs.isEmpty
+                                      ? context.l10n.server
+                                      : context.l10n.routeBaseServer,
+                                  style: theme.textTheme.titleSmall,
+                                ),
                               ),
                             ),
                             Tooltip(

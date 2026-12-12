@@ -16,6 +16,13 @@ class FakeProxyService extends ProxyService {
     this.rejectsQuicLookup = false,
   });
 
+  @override
+  Future<Map<String, dynamic>> websiteRules(
+    Map<String, Object?> change,
+  ) async => const {
+    'Ok': {'rules': []},
+  };
+
   /// Answers to node probes, by address; anything else does not answer.
   final Map<String, NodeProbe> probes;
 

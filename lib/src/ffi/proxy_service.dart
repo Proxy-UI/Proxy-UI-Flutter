@@ -188,6 +188,7 @@ class ProxyService {
   Pointer<Void>? _handle;
   bool _loggingInitialized = false;
   final NativeOperationQueue _operations = NativeOperationQueue();
+  String? _rulesDirectory;
   bool _runningSnapshot = false;
   bool _tunSnapshot = false;
   String? _errorSnapshot;
@@ -459,10 +460,11 @@ class ProxyService {
   /// List, set or remove a website rule in the profile [start] also loads.
   /// Answers `{"Ok": {"rules": [...]}}` or `{"Err": kind}`.
   Future<Map<String, dynamic>> websiteRules(Map<String, Object?> change) async {
-    final directory = await getApplicationSupportDirectory();
+    final directory = _rulesDirectory ??=
+        (await getApplicationSupportDirectory()).path;
     return NativeProxyOperations.shared.run(
       'site_rules',
-      arguments: {'directory': directory.path, ...change},
+      arguments: {'directory': directory, ...change},
     );
   }
 

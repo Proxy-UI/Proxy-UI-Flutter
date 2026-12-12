@@ -6,6 +6,7 @@ import 'package:proxy_ui/l10n/app_language.dart';
 
 import '../models/node_health.dart';
 import '../models/proxy_config.dart';
+import '../models/route_traffic.dart';
 import '../models/upstream_endpoint.dart';
 import '../providers/proxy_provider.dart';
 import '../services/build_capabilities.dart';
@@ -15,6 +16,10 @@ import '../widgets/node_badges.dart';
 import 'nodes/control_server_dialog.dart';
 import 'nodes/galaxy/galaxy_canvas.dart';
 import 'nodes/galaxy/galaxy_model.dart';
+import 'nodes/galaxy/route_galaxy.dart';
+import 'routing/pin_info.dart';
+import 'routing/route_details.dart';
+import 'routing/traffic_builder.dart';
 import 'nodes/node_actions.dart';
 import 'nodes/node_details_panel.dart';
 import 'nodes/nodes_page.dart';
@@ -120,6 +125,7 @@ class _GalaxyDashboardState extends State<_GalaxyDashboard> {
   static const double _panelWidth = 360;
   List<GalaxyNode>? _nodes;
   GalaxyScene _scene = GalaxyScene.empty;
+  bool _overview = false;
 
   void _syncScene() {
     final previous = _nodes;
@@ -146,9 +152,7 @@ class _GalaxyDashboardState extends State<_GalaxyDashboard> {
 
   @override
   Widget build(BuildContext context) {
-    _syncScene();
     final state = widget.state;
-    final scene = _scene;
     final onOpenNodes = widget.onOpenNodes;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -160,56 +164,111 @@ class _GalaxyDashboardState extends State<_GalaxyDashboard> {
         child: Stack(
           children: [
             Positioned.fill(
-              child: GalaxyCanvas(
-                scene: scene,
-                text: galaxyTextFor(context),
-                selected: null,
-                onSelect: (id) {
-                  if (id != null) onOpenNodes(id);
-                },
-                semanticLabel: context.l10n.galaxySemantics,
-                // Framed in the part the panel leaves uncovered.
-                inset: const EdgeInsets.only(left: _panelWidth + 24, top: 40),
-              ),
-            ),
-            Positioned(
-              top: 14,
-              left: _panelWidth + 40,
-              right: 14,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      scene.isEmpty ? '' : _summary(context, widget.nodes),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                  IconButton(
+              child: ListenableBuilder(
+                listenable: state.websiteRules,
+                builder: (context, _) {
+                  final hasRoutes = state.websiteRules.traffic.value.hasRoutes;
+                  final openMap = IconButton(
                     key: const Key('open-node-map'),
                     tooltip: context.l10n.openNodeMap,
                     onPressed: () => onOpenNodes(null),
                     icon: const Icon(Icons.open_in_full),
-                  ),
-                ],
+                  );
+                  if (hasRoutes && !_overview) {
+                    return TrafficBuilder(
+                      store: state.websiteRules,
+                      builder: (context, traffic) => RouteGalaxy(
+                        state: state,
+                        traffic: traffic,
+                        onSelect: onOpenNodes,
+                        inset: const EdgeInsets.only(left: _panelWidth + 24),
+                        navigation: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextButton.icon(
+                              key: const Key('show-all-nodes'),
+                              onPressed: () => setState(() => _overview = true),
+                              icon: const Icon(Icons.blur_circular, size: 18),
+                              label: Text(context.l10n.routeOverview),
+                            ),
+                            openMap,
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+                  _syncScene();
+                  final scene = _scene;
+                  return Stack(
+                    children: [
+                      Positioned.fill(
+                        child: GalaxyCanvas(
+                          scene: scene,
+                          showUpstream: state.websiteRules.defaultId == null,
+                          text: galaxyTextFor(context),
+                          selected: null,
+                          onSelect: (id) {
+                            if (id != null) onOpenNodes(id);
+                          },
+                          semanticLabel: context.l10n.galaxySemantics,
+                          // Framed in the part the panel leaves uncovered.
+                          inset: const EdgeInsets.only(
+                            left: _panelWidth + 24,
+                            top: 40,
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 14,
+                        left: _panelWidth + 40,
+                        right: 14,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                scene.isEmpty
+                                    ? ''
+                                    : _summary(context, widget.nodes),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            if (hasRoutes)
+                              TextButton.icon(
+                                onPressed: () =>
+                                    setState(() => _overview = false),
+                                icon: const Icon(
+                                  Icons.account_tree_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(context.l10n.routeLiveMap),
+                              ),
+                            openMap,
+                          ],
+                        ),
+                      ),
+                      if (state.nodes.isEmpty)
+                        Positioned.fill(
+                          left: _panelWidth + 24,
+                          // Below the home star, which sits at the centre.
+                          child: Align(
+                            alignment: const Alignment(0, 0.4),
+                            child: FilledButton.icon(
+                              onPressed: () =>
+                                  ControlServerDialog.show(context),
+                              icon: const Icon(Icons.hub_outlined),
+                              label: Text(context.l10n.setUpControlServer),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
             ),
-            if (state.nodes.isEmpty)
-              Positioned.fill(
-                left: _panelWidth + 24,
-                // Below the home star, which sits at the centre.
-                child: Align(
-                  alignment: const Alignment(0, 0.4),
-                  child: FilledButton.icon(
-                    onPressed: () => ControlServerDialog.show(context),
-                    icon: const Icon(Icons.hub_outlined),
-                    label: Text(context.l10n.setUpControlServer),
-                  ),
-                ),
-              ),
             Positioned(
               left: 14,
               top: 14,
@@ -265,7 +324,17 @@ class _ControlPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final rows = [
-      _CurrentNodeRow(state: state, nodes: nodes, onOpenNodes: onOpenNodes),
+      TrafficBuilder(
+        store: state.websiteRules,
+        builder: (context, traffic) =>
+            traffic.primary != null || traffic.hasTraffic
+            ? _RouteRow(state: state, traffic: traffic)
+            : _CurrentNodeRow(
+                state: state,
+                nodes: nodes,
+                onOpenNodes: onOpenNodes,
+              ),
+      ),
       const Divider(height: 1, indent: 20, endIndent: 20),
       _CaptureRow(state: state),
       const Divider(height: 1, indent: 20, endIndent: 20),
@@ -358,14 +427,23 @@ class _PowerSection extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 2),
-        Text(
-          endpoint,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: scheme.onSurfaceVariant,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
+        ListenableBuilder(
+          listenable: state.websiteRules,
+          builder: (context, _) {
+            final store = state.websiteRules;
+            final graph = store.graph(store.defaultId);
+            return Text(
+              graph == null
+                  ? endpoint
+                  : context.l10n.routeDefaultName(graph.name),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            );
+          },
         ),
         Text(
           connectionModeLabel(context, state),
@@ -618,6 +696,56 @@ class _PanelRow extends StatelessWidget {
 
 /// The node traffic goes through, with how it last answered over the
 /// carrier in use; opens it on the node map.
+class _RouteRow extends StatelessWidget {
+  const _RouteRow({required this.state, required this.traffic});
+  final ProxyState state;
+  final RouteTraffic traffic;
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = [
+      for (final graph in traffic.graphs)
+        for (final pin in graph.graph.chain)
+          if (graph.at(pin) != noRoutes)
+            (graph: graph, pin: pin, counts: graph.at(pin)),
+    ];
+    final s = context.l10n;
+    final theme = Theme.of(context);
+    final first = entries.isEmpty
+        ? null
+        : entries.reduce(
+            (a, b) =>
+                a.counts.routes > b.counts.routes ||
+                    (a.counts.routes == b.counts.routes &&
+                        a.counts.open >= b.counts.open)
+                ? a
+                : b,
+          );
+    final code = first == null
+        ? ''
+        : pinCountry(state, pinNode(state, first.pin), first.pin);
+    final place = pinPlace(context, code);
+    final destinations = entries.map((entry) => entry.pin.key).toSet().length;
+    return _PanelRow(
+      key: const Key('current-route'),
+      onTap: () =>
+          showRouteDetails(context, state, graphId: first?.graph.graph.id),
+      leading: first == null
+          ? Icon(Icons.account_tree_outlined, color: theme.colorScheme.primary)
+          : CountryFlagBadge(code: code, size: 30),
+      title: first == null
+          ? s.routeLiveMap
+          : destinations == 1
+          ? '$place · ${first.graph.graph.name}'
+          : s.routeMoreNodes(place, destinations),
+      detail: trafficLabel(s, traffic, traffic.total),
+      trailing: [
+        Icon(Icons.chevron_right, color: theme.colorScheme.onSurfaceVariant),
+      ],
+    );
+  }
+}
+
 class _CurrentNodeRow extends StatelessWidget {
   const _CurrentNodeRow({
     required this.state,

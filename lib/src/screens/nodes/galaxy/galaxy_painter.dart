@@ -133,6 +133,7 @@ Vec3 _turned(Vec3 p, double angle) {
 /// The painter. Repaints whenever [view] ticks.
 class GalaxyPainter extends CustomPainter {
   GalaxyPainter({
+    this.showUpstream = true,
     required this.view,
     required this.palette,
     required this.text,
@@ -144,6 +145,7 @@ class GalaxyPainter extends CustomPainter {
     required this.onBackdrop,
   }) : super(repaint: view);
 
+  final bool showUpstream;
   final GalaxyView view;
   final GalaxyPalette palette;
   final GalaxyText text;
@@ -204,7 +206,7 @@ class GalaxyPainter extends CustomPainter {
       frame.system(system, core);
     }
     if (!homeDrawn && home != null) frame.home(home);
-    frame.link();
+    if (showUpstream) frame.link();
     frame.ghosts();
     frame.labels();
     planets.end();
@@ -215,7 +217,10 @@ class GalaxyPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(GalaxyPainter old) =>
-      old.view != view || !old.palette.same(palette) || old.text != text;
+      old.showUpstream != showUpstream ||
+      old.view != view ||
+      !old.palette.same(palette) ||
+      old.text != text;
 }
 
 /// A label waiting for a place.

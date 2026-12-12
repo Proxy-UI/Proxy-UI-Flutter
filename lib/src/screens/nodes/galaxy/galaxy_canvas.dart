@@ -36,9 +36,11 @@ class GalaxyCanvas extends StatefulWidget {
     this.controller,
     this.semanticLabel,
     this.inset = EdgeInsets.zero,
+    this.showUpstream = true,
   });
 
   final GalaxyScene scene;
+  final bool showUpstream;
 
   /// The part of the canvas covered by controls floating over it.
   final EdgeInsets inset;
@@ -395,6 +397,7 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
                       key: const Key('galaxy-canvas'),
                       size: Size.infinite,
                       painter: GalaxyPainter(
+                        showUpstream: widget.showUpstream,
                         view: _view,
                         palette: palette,
                         text: widget.text,

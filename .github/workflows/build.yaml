@@ -437,7 +437,11 @@ jobs:
           body: |
             # CipherRelay Release ${{ github.event.inputs.release_tag }}
 
-            Under Website rules, group nodes in priority order and assign a graph to a site or to unmatched connections. New connections skip unavailable nodes and return to preferred nodes after recovery. The local controller exposes routes, health checks and diagnostics over REST and MCP.
+            - Follow each named graph from this device to its actual exits. Larger planets and thicker paths show more successful routes in the last minute. Rings indicate open streams.
+            - Open a graph to inspect its pinned endpoints, website matches and live counts. Route details are also accessible from proxy settings.
+            - New graph names regain keyboard focus if the input method disconnects during the opening transition.
+
+            路由星系展示本机、路由图与实际出口。线宽和星球大小随近一分钟的成功选路次数变化，光环表示仍有连接。可从代理配置查看路由详情和编辑链条。修复首次打开新建路由图时可能无法输入名称的问题。
 
             Native library version: ${{ github.event.inputs.lib_version }}
 

@@ -88,6 +88,11 @@ void main() {
             },
           });
           expect(saved['default_graph'], 'test');
+          final activity = saved['status']['graphs'].single as Map;
+          if (activity.containsKey('flows')) {
+            expect(activity['flows'], isEmpty);
+            expect((await change('traffic'))['graphs'], isEmpty);
+          }
           expect(saved['status']['running'], isTrue);
           final result = await change('resolve', {
             'site': 'https://example.org/a',
@@ -112,6 +117,13 @@ void main() {
             await response.transform(utf8.decoder).join(),
             'direct website',
           );
+          if (activity.containsKey('flows')) {
+            expect(
+              (await change('traffic'))['graphs'],
+              isEmpty,
+              reason: 'A direct rule must never count as a graph selection.',
+            );
+          }
           final restored = await change('set_default', {'graph_id': null});
           expect(restored['default_graph'], isNull);
           expect(restored['status']['graphs'].single['active'], isFalse);

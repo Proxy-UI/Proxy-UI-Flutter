@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
 
 import '../../models/route_graph.dart';
+import '../../models/route_traffic.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
 import 'common.dart';
 import 'graph_editor.dart';
+import 'route_details.dart';
 
 class GraphPanel extends StatelessWidget {
   const GraphPanel({
@@ -21,10 +23,7 @@ class GraphPanel extends StatelessWidget {
   final ValueChanged<String> onSelected;
 
   Future<void> _edit(BuildContext context, [RouteGraph? graph]) async {
-    final id = await showDialog<String>(
-      context: context,
-      builder: (_) => GraphEditor(state: state, graph: graph),
-    );
+    final id = await showGraphEditor(context, state, graph);
     if (context.mounted && id != null) onSelected(id);
   }
 
@@ -172,6 +171,15 @@ class GraphPanel extends StatelessWidget {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           TextButton.icon(
+                            icon: const Icon(Icons.insights_outlined, size: 18),
+                            onPressed: () => showRouteDetails(
+                              context,
+                              state,
+                              graphId: graph.id,
+                            ),
+                            label: Text(s.routeDetails),
+                          ),
+                          TextButton.icon(
                             icon: Icon(
                               graph == defaultGraph
                                   ? Icons.star
@@ -239,6 +247,8 @@ class _ChainState extends State<_Chain> {
     final graph = widget.graph;
     final status = widget.state.websiteRules.status;
     final next = status.next(graph);
+    final traffic = widget.state.websiteRules.traffic.value;
+    final flows = traffic.available ? traffic.find(graph.id) : null;
     return CustomPaint(
       painter: _Grid(scheme.outlineVariant.withValues(alpha: 0.55)),
       child: LayoutBuilder(
@@ -277,6 +287,7 @@ class _ChainState extends State<_Chain> {
                   rank: i,
                   chosen: i == next,
                   health: status.health(node),
+                  counts: flows?.at(node),
                 ),
               ),
             ],
@@ -363,12 +374,14 @@ class _Hop extends StatelessWidget {
     required this.rank,
     required this.chosen,
     required this.health,
+    required this.counts,
   });
   final ProxyState state;
   final NodeTarget node;
   final int rank;
   final bool chosen;
   final RouteHealth? health;
+  final RouteCounts? counts;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -415,6 +428,18 @@ class _Hop extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             HopLabel(node, state, pinned: true),
+            if (counts case final volume?) ...[
+              const SizedBox(height: 5),
+              Text(
+                s.routeStats(volume.routes, volume.open),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: volume.open > 0
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             Row(
               children: [
