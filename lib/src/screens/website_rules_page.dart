@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
@@ -9,9 +11,13 @@ import '../models/website_rule.dart';
 import '../providers/proxy_provider.dart';
 import '../services/website_rules.dart';
 import '../widgets/node_badges.dart';
+import 'routing/agent_access.dart';
+import 'routing/common.dart';
+import 'routing/graph_panel.dart';
+import 'routing/preview_dialog.dart';
+import 'routing/probe_scheduler.dart';
 
-/// Rules that send chosen websites directly or through one node, ahead of
-/// the default route.
+/// Website rules, ordered routes and listener-owned health checks.
 class WebsiteRulesPage extends StatefulWidget {
   const WebsiteRulesPage({super.key});
 
@@ -23,6 +29,9 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
   /// Below this many rules a filter field is clutter.
   static const _filterThreshold = 6;
   final _filter = TextEditingController();
+  Timer? _poll;
+  int _tab = 0;
+  String? _selected;
 
   @override
   void initState() {
@@ -33,11 +42,31 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
       // The editor offers a node's QUIC port once the catalogue reported it.
       state.lookUpQuicSupport();
       state.websiteRules.load();
+      _poll = Timer.periodic(const Duration(seconds: 2), (_) {
+        if (!mounted ||
+            _tab == 2 ||
+            ModalRoute.of(context)?.isCurrent == false) {
+          return;
+        }
+        if (WidgetsBinding.instance.lifecycleState
+            case AppLifecycleState.paused ||
+                AppLifecycleState.hidden ||
+                AppLifecycleState.detached) {
+          return;
+        }
+        final store = state.websiteRules;
+        if (store.supportsRouting &&
+            (state.isRunning || store.status.running) &&
+            (store.graphs.isNotEmpty || _tab == 1)) {
+          unawaited(store.refresh());
+        }
+      });
     });
   }
 
   @override
   void dispose() {
+    _poll?.cancel();
     _filter.dispose();
     super.dispose();
   }
@@ -104,140 +133,216 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                 _matches(rule, query, state, language, strings))
               rule,
         ];
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 880),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final addButton = FilledButton.icon(
-                        onPressed: store.isBusy ? null : () => _edit(),
-                        icon: const Icon(Icons.add),
-                        label: Text(strings.websiteAdd),
-                      );
-                      final heading = Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            strings.websiteRules,
-                            style: theme.textTheme.headlineSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            strings.websiteRulesHint,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      );
-                      if (constraints.maxWidth < 420) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+        final canRoute = store.supportsRouting;
+        return Column(
+          children: [
+            if (canRoute)
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 912),
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final compact = box.maxWidth < 520;
+                      Widget tab(IconData icon, String label) => Tab(
+                        height: 50,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            heading,
-                            const SizedBox(height: 12),
-                            addButton,
+                            if (!compact) ...[
+                              Icon(icon, size: 17),
+                              const SizedBox(width: 7),
+                            ],
+                            Flexible(
+                              child: Text(
+                                label,
+                                maxLines: 2,
+                                textAlign: TextAlign.center,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                           ],
-                        );
-                      }
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: heading),
-                          const SizedBox(width: 16),
-                          addButton,
-                        ],
+                        ),
+                      );
+                      return DefaultTabController(
+                        length: 3,
+                        child: TabBar(
+                          isScrollable: !compact,
+                          tabAlignment: compact
+                              ? TabAlignment.fill
+                              : TabAlignment.start,
+                          labelPadding: EdgeInsets.symmetric(
+                            horizontal: compact ? 6 : 16,
+                          ),
+                          onTap: (index) => setState(() => _tab = index),
+                          tabs: [
+                            tab(
+                              Icons.account_tree_outlined,
+                              strings.routeGraphs,
+                            ),
+                            tab(
+                              Icons.schedule_outlined,
+                              strings.routeScheduler,
+                            ),
+                            tab(Icons.smart_toy_outlined, strings.routeAgent),
+                          ],
+                        ),
                       );
                     },
                   ),
-                  const SizedBox(height: 20),
-                  if (store.loadError != null)
-                    _LoadError(onRetry: store.load)
-                  else if (!store.isLoaded)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 48),
-                      child: Center(child: CircularProgressIndicator()),
-                    )
-                  else if (store.rules.isEmpty)
-                    _EmptyRules(onAdd: () => _edit())
-                  else ...[
-                    if (store.rules.length >= _filterThreshold) ...[
-                      TextField(
-                        controller: _filter,
-                        decoration: InputDecoration(
-                          prefixIcon: const Icon(Icons.search),
-                          suffixIcon: _filter.text.isEmpty
-                              ? null
-                              : IconButton(
-                                  icon: const Icon(Icons.close, size: 18),
-                                  onPressed: _filter.clear,
+                ),
+              ),
+            Expanded(
+              child: SingleChildScrollView(
+                key: PageStorageKey('website-routes-$_tab'),
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 880),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (canRoute && _tab == 2)
+                          AgentAccess(state: state)
+                        else if (canRoute && _tab == 1)
+                          ProbeScheduler(state: state)
+                        else ...[
+                          if (canRoute) ...[
+                            GraphPanel(
+                              state: state,
+                              selected: _selected,
+                              onSelected: (id) =>
+                                  setState(() => _selected = id),
+                            ),
+                            const SizedBox(height: 24),
+                          ],
+                          SectionHeading(
+                            strings.websiteRules,
+                            large: !canRoute,
+                            subtitle: canRoute
+                                ? null
+                                : strings.websiteRulesHint,
+                            trailing: Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              alignment: WrapAlignment.end,
+                              children: [
+                                if (canRoute)
+                                  TextButton.icon(
+                                    icon: const Icon(
+                                      Icons.manage_search_outlined,
+                                      size: 18,
+                                    ),
+                                    label: Text(strings.routeTest),
+                                    onPressed: () => showDialog<void>(
+                                      context: context,
+                                      builder: (_) =>
+                                          PreviewDialog(state: state),
+                                    ),
+                                  ),
+                                FilledButton.tonalIcon(
+                                  onPressed: store.isBusy
+                                      ? null
+                                      : () => _edit(),
+                                  icon: const Icon(Icons.add, size: 18),
+                                  label: Text(strings.websiteAdd),
                                 ),
-                          hintText: strings.websiteFilter,
-                          isDense: true,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (shown.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 32),
-                        child: Text(
-                          strings.websiteNoMatches,
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: scheme.onSurfaceVariant,
+                              ],
+                            ),
                           ),
-                        ),
-                      )
-                    else
-                      Card(
-                        child: Column(
-                          children: [
-                            for (final (index, rule) in shown.indexed) ...[
-                              if (index > 0)
-                                const Divider(indent: 72, endIndent: 16),
-                              _RuleRow(
-                                rule: rule,
-                                enabled: !store.isBusy,
-                                onEdit: () => _edit(rule),
-                                onRemove: () => _remove(rule),
+                          const SizedBox(height: 12),
+                          if (store.loadError != null)
+                            _LoadError(onRetry: store.load)
+                          else if (!store.isLoaded)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 48),
+                              child: Center(child: CircularProgressIndicator()),
+                            )
+                          else if (store.rules.isEmpty)
+                            _EmptyRules(onAdd: () => _edit())
+                          else ...[
+                            if (store.rules.length >= _filterThreshold) ...[
+                              TextField(
+                                controller: _filter,
+                                decoration: InputDecoration(
+                                  prefixIcon: const Icon(Icons.search),
+                                  suffixIcon: _filter.text.isEmpty
+                                      ? null
+                                      : IconButton(
+                                          icon: const Icon(
+                                            Icons.close,
+                                            size: 18,
+                                          ),
+                                          onPressed: _filter.clear,
+                                        ),
+                                  hintText: strings.websiteFilter,
+                                  isDense: true,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            if (shown.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 32,
+                                ),
+                                child: Text(
+                                  strings.websiteNoMatches,
+                                  textAlign: TextAlign.center,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              )
+                            else
+                              Card(
+                                child: Column(
+                                  children: [
+                                    for (final (index, rule)
+                                        in shown.indexed) ...[
+                                      if (index > 0)
+                                        const Divider(
+                                          indent: 72,
+                                          endIndent: 16,
+                                        ),
+                                      _RuleRow(
+                                        rule: rule,
+                                        enabled: !store.isBusy,
+                                        onEdit: () => _edit(rule),
+                                        onRemove: () => _remove(rule),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                          ],
+                          const SizedBox(height: 16),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.info_outline,
+                                size: 18,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  strings.websiteFooter,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
                               ),
                             ],
-                          ],
-                        ),
-                      ),
-                  ],
-                  const SizedBox(height: 16),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.info_outline,
-                        size: 18,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          strings.websiteFooter,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
                           ),
-                        ),
-                      ),
-                    ],
+                        ],
+                      ],
+                    ),
                   ),
-                ],
+                ),
               ),
             ),
-          ),
+          ],
         );
       },
     );
@@ -252,6 +357,10 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
   ) {
     if (rule.site.toLowerCase().contains(query)) return true;
     return switch (rule.target) {
+      GraphTarget(:final id) =>
+        (state.websiteRules.graph(id)?.name ?? id).toLowerCase().contains(
+          query,
+        ),
       DirectTarget() =>
         'direct'.contains(query) ||
             strings.websiteDirect.toLowerCase().contains(query),
@@ -295,7 +404,7 @@ class _RuleRow extends StatelessWidget {
     final scheme = theme.colorScheme;
     final target = rule.target;
     final node = switch (target) {
-      DirectTarget() => null,
+      DirectTarget() || GraphTarget() => null,
       NodeTarget(:final nodeId) =>
         state.nodes.where((n) => n.nodeId == nodeId).firstOrNull,
     };
@@ -416,6 +525,10 @@ class _RuleRow extends StatelessWidget {
     NodeInfo? node,
   ) => switch (target) {
     DirectTarget() => strings.websiteDirect,
+    GraphTarget(:final id) => switch (state.websiteRules.graph(id)) {
+      final graph? => '${graph.name} · ${graph.summary}',
+      _ => id,
+    },
     NodeTarget(:final nodeId, :final endpoint) => () {
       final code = node == null ? '' : state.effectiveCountry(node);
       final place = code.isEmpty ? '' : countryName(code, language);
@@ -465,7 +578,8 @@ class _RouteBadge extends StatelessWidget {
         scheme.surfaceContainerHighest,
         scheme.onSurfaceVariant,
       ),
-      NodeTarget() => (scheme.primaryContainer, scheme.onPrimaryContainer),
+      NodeTarget() ||
+      GraphTarget() => (scheme.primaryContainer, scheme.onPrimaryContainer),
     };
     final node = this.node;
     return Container(
@@ -478,6 +592,7 @@ class _RouteBadge extends StatelessWidget {
       ),
       child: switch (target) {
         DirectTarget() => Icon(Icons.near_me_outlined, color: foreground),
+        GraphTarget() => Icon(Icons.account_tree_outlined, color: foreground),
         NodeTarget() when node != null => CountryFlagBadge(
           code: context.read<ProxyState>().effectiveCountry(node),
         ),
@@ -601,7 +716,7 @@ class _LoadError extends StatelessWidget {
   }
 }
 
-enum _Route { direct, node }
+enum _Route { direct, node, graph }
 
 class _RuleEditor extends StatefulWidget {
   const _RuleEditor({this.rule});
@@ -614,9 +729,15 @@ class _RuleEditor extends StatefulWidget {
 
 class _RuleEditorState extends State<_RuleEditor> {
   late final _site = TextEditingController(text: widget.rule?.site);
-  late _Route _route = widget.rule?.target is NodeTarget
-      ? _Route.node
-      : _Route.direct;
+  late _Route _route = switch (widget.rule?.target) {
+    NodeTarget() => _Route.node,
+    GraphTarget() => _Route.graph,
+    _ => _Route.direct,
+  };
+  late String? _graphId = switch (widget.rule?.target) {
+    GraphTarget(:final id) => id,
+    _ => null,
+  };
   late String? _nodeId = switch (widget.rule?.target) {
     NodeTarget(:final nodeId) => nodeId,
     _ => null,
@@ -716,7 +837,12 @@ class _RuleEditorState extends State<_RuleEditor> {
     final endpoint =
         endpoints.where((e) => e.transport == _transport).firstOrNull ??
         endpoints.firstOrNull;
+    final graphs = state.websiteRules.graphs;
+    final graph =
+        state.websiteRules.graph(_graphId ?? state.websiteRules.defaultId) ??
+        (_graphId == null ? graphs.firstOrNull : null);
     final RuleTarget? target = switch (_route) {
+      _Route.graph => graph == null ? null : GraphTarget(graph.id),
       _Route.direct => const DirectTarget(),
       _Route.node when node != null && endpoint != null => NodeTarget(
         node.nodeId,
@@ -741,6 +867,13 @@ class _RuleEditorState extends State<_RuleEditor> {
       subtitle: strings.websiteNodeHint,
       selected: _route == _Route.node,
       onTap: _saving ? null : () => setState(() => _route = _Route.node),
+    );
+    final graphOption = _RouteOption(
+      icon: Icons.account_tree_outlined,
+      title: strings.routeGraph,
+      subtitle: strings.routeGraphHint,
+      selected: _route == _Route.graph,
+      onTap: _saving ? null : () => setState(() => _route = _Route.graph),
     );
     final siteText = _site.text.trim();
     final canSave =
@@ -813,6 +946,10 @@ class _RuleEditorState extends State<_RuleEditor> {
                     directOption,
                     const SizedBox(height: 10),
                     nodeOption,
+                    if (graphs.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      graphOption,
+                    ],
                   ],
                 )
               else
@@ -821,8 +958,36 @@ class _RuleEditorState extends State<_RuleEditor> {
                     Expanded(child: directOption),
                     const SizedBox(width: 12),
                     Expanded(child: nodeOption),
+                    if (graphs.isNotEmpty) ...[
+                      const SizedBox(width: 10),
+                      Expanded(child: graphOption),
+                    ],
                   ],
                 ),
+              if (_route == _Route.graph) ...[
+                const SizedBox(height: 18),
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  initialValue: graph?.id,
+                  decoration: InputDecoration(
+                    labelText: strings.routeChooseGraph,
+                  ),
+                  items: [
+                    for (final g in graphs)
+                      DropdownMenuItem(
+                        value: g.id,
+                        child: Text(g.name, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (id) => setState(() => _graphId = id),
+                ),
+                if (graph != null) ...[
+                  const SizedBox(height: 10),
+                  Text(graph.summary, style: theme.textTheme.bodySmall),
+                ],
+              ],
               if (_route == _Route.node) ...[
                 const SizedBox(height: 20),
                 if (nodes.isEmpty)
@@ -916,10 +1081,10 @@ class _RuleEditorState extends State<_RuleEditor> {
                   ],
                 ),
               ],
-              if (_error == WebsiteRuleError.storage) ...[
+              if (_error != null && _error != WebsiteRuleError.invalidRule) ...[
                 const SizedBox(height: 16),
                 Text(
-                  strings.websiteStoreError,
+                  routeError(strings, _error!),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: scheme.error,
                   ),

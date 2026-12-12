@@ -6,11 +6,19 @@ Windows、Linux 和独立发行的 macOS 版可在仪表盘的 **本地代理 �
 
 ## 网站规则与本机控制
 
-在 Windows、Linux、macOS 直装版和 Android 中打开「网站规则」，即可为域名或
-`*.example.com:443` 指定直连，或选择节点及其 TCP、QUIC 端口。保存后对新连接生效，
-重启后仍然保留。[查看编辑界面](docs/images/local-controller/website-rule-editor.png)
+从 2.1.0 版配合原生库 0.7.0 起，Windows、Linux、macOS 直装版和 Android 可在「网站规则 → 路由图」创建按优先级排列的链条。
+每条链最多 8 个端点，可设置单节点建连超时。把路由图设为默认后，未命中网站规则的新连接就会使用它。
+指定域名或 `*.example.org:443` 可以选另一张图、固定 TCP 或 QUIC 节点，也可选择直连。
+「测试网址」只预览主机与端口的匹配结果，不发送流量。路径和查询参数不参与匹配。
 
-桌面端可在「订阅 → 本机控制 API」开启服务，地址和令牌在重启后保持不变。智能体通过
+建连失败后自动尝试下一个可用节点。全部失败时停止连接，不自动直连，也不重放已发送的请求。
+「恢复原有分流」可清除默认图，继续使用原来的上游选择和自动分流。
+
+「后台调度」展示探测结果、下次检查时间和恢复记录。原生监听器负责检查有连接或近期使用过的图，共用端点仅检查一次。
+默认每 30 秒检查一次，失败后 10 秒复查，空闲 5 分钟后停止。控制密钥与代理密钥不同的节点可在调度设置中选择只检查传输层。
+这种模式仅验证能否建立传输连接。
+
+桌面端的「网站规则 → Agent 接入」和「订阅 → 本机控制 API」管理同一项服务，地址和令牌在重启后保持不变。智能体通过
 `http://127.0.0.1:<PORT>/mcp` 连接其 MCP 服务器；「连接智能体」会复制下面的配置，并自动
 填好端口和令牌。
 
@@ -27,10 +35,10 @@ http_headers = { Authorization = "Bearer <TOKEN>" }
 ```
 
 Cursor 或项目中的 `.mcp.json` 等 JSON 客户端，使用 `"type": "http"`、相同的 `url`，并在
-`headers` 中加入 `Authorization` 请求头。`get_proxy_state`、`switch_node` 和
-`set_website_rule` 三个工具分别用于读取代理状态、切换节点和编辑网站规则，每次调用都会返回
-最新状态。脚本也可以使用 `GET /v1/openapi.json` 描述的 REST 接口。请勿将令牌写入网址、
-日志或提示词；卡片上的「重新生成令牌」可以替换它。
+`headers` 中加入 `Authorization` 请求头。「Agent 接入」提供节点、路由图、网站规则和探测的 REST 与 MCP 调用示例。
+用 `resolve_route` 预览匹配，`get_node_health` 查看节点状态，`run_node_probe` 发起探测。
+完整 REST 定义见 `GET /v1/openapi.json`，示例见[路由指南](https://github.com/acking-you/proxy-everything/blob/dev/docs/routing.md)。
+请勿将令牌放进网址、日志或提示词。可在控制卡片上重新生成令牌。
 
 ## macOS 两个版本
 
@@ -139,23 +147,16 @@ Windows 程序启动时会请求管理员权限，因为创建 Wintun 和修改�
 TUN 进程排除列表可在连接前或连接中修改。原生层始终强制排除 UI 自身进程，
 避免客户端的出站连接再次被 TUN 捕获而形成死循环。
 
-### 触发发布构建
+## 持续集成与发布
 
-使用 GitHub Actions 工作流：
+`main` 和 `dev` 的代码变更会运行分析、格式检查、界面测试、打包测试和 Windows 构建。原生仓库另用当次编译的 DLL 联调 Flutter。
+手动 Android 编译检查只构建分架构 APK，不上传未签名产物。
+
+增加应用版本和构建号后，在 `main` 上触发 `build.yaml`，指定已发布的原生版本和匹配的应用标签。
 
 ```bash
-gh workflow run build.yaml \
-  -f lib_version=<version> \
-  -f create_release=true \
-  -f release_tag=v1.0.0
+gh workflow run build.yaml --ref main -f lib_version=0.7.0 -f create_release=true -f release_tag=v2.1.0
 ```
 
-参数说明：
-- `lib_version`：原生库版本
-- `create_release`：是否创建 GitHub release（默认：true）
-- `release_tag`：发布标签名（如 v1.0.0）
-
-## CI/CD
-
-- **CI** (`ci.yml`)：每次 push/PR 到 `main`/`dev` 时运行 - 检查代码分析、格式化和构建
-- **Release** (`build.yaml`)：手动触发 - 构建所有平台并创建 GitHub release
+`scripts/stage_native_release.py` 核对每个原生包的清单、SHA256SUMS 和包内构建提交。
+各桌面任务只下载本平台输入。发布包含经公证的通用 macOS DMG、Windows x64 安装包与便携包、Linux x64 压缩包、三份已签名的 Android APK 以及签名更新清单。

@@ -7,14 +7,8 @@ sealed class RuleTarget {
   factory RuleTarget.fromJson(Map<dynamic, dynamic> json) =>
       switch (json['action']) {
         'direct' => const DirectTarget(),
-        'node' => NodeTarget(
-          json['node_id'] as String,
-          UpstreamEndpoint(
-            json['host'] as String,
-            json['port'] as int,
-            UpstreamTransport.values.byName(json['transport'] as String),
-          ),
-        ),
+        'graph' => GraphTarget(json['graph_id'] as String),
+        'node' => NodeTarget.fromPin(json),
         final action => throw FormatException('Unknown rule action $action'),
       };
 
@@ -29,6 +23,15 @@ final class DirectTarget extends RuleTarget {
   Map<String, Object?> toJson() => {'action': 'direct'};
 }
 
+final class GraphTarget extends RuleTarget {
+  const GraphTarget(this.id);
+
+  final String id;
+
+  @override
+  Map<String, Object?> toJson() => {'action': 'graph', 'graph_id': id};
+}
+
 /// A node and the endpoint pinned when the rule was saved.
 final class NodeTarget extends RuleTarget {
   const NodeTarget(this.nodeId, this.endpoint);
@@ -36,9 +39,28 @@ final class NodeTarget extends RuleTarget {
   final String nodeId;
   final UpstreamEndpoint endpoint;
 
+  factory NodeTarget.fromPin(Map<dynamic, dynamic> pin) => NodeTarget(
+    pin['node_id'] as String,
+    UpstreamEndpoint(
+      pin['host'] as String,
+      pin['port'] as int,
+      UpstreamTransport.values.byName(pin['transport'] as String),
+    ),
+  );
+
+  /// An address-shaped catalogue ID may still refer to the TCP port when
+  /// this node is pinned to its separate QUIC endpoint.
+  String get displayName =>
+      UpstreamEndpoint.tryParse(nodeId) == null ? nodeId : endpoint.address;
+
+  /// Carrier and address are part of identity even when node IDs match.
+  (String, String, int, UpstreamTransport) get key =>
+      (nodeId, endpoint.host, endpoint.port, endpoint.transport);
+
   @override
-  Map<String, Object?> toJson() => {
-    'action': 'node',
+  Map<String, Object?> toJson() => {'action': 'node', ...toPin()};
+
+  Map<String, Object?> toPin() => {
     'node_id': nodeId,
     'host': endpoint.host,
     'port': endpoint.port,

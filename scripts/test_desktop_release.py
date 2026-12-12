@@ -4,11 +4,13 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+import zipfile
 
 from collect_desktop_release import collect, digest
 from package_windows_portable import package
 from release_artifact_name import artifact_name
 from stage_windows_installer import stage
+from stage_native_release import archive_name, stage as stage_native
 
 
 class DesktopReleaseTest(unittest.TestCase):
@@ -101,6 +103,40 @@ class DesktopReleaseTest(unittest.TestCase):
         (self.root / 'proxy_ui-0.0.0+1-windows-setup.exe').write_bytes(b'MZold')
         with self.assertRaisesRegex(ValueError, 'exactly one'):
             stage(self.root, self.root / 'staged')
+
+
+class NativeReleaseTest(unittest.TestCase):
+    def test_each_input_needs_its_own_checksum_and_build_commit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            version, target = '0.7.0', 'x86_64-pc-windows-msvc'
+            name = archive_name(version, target)
+            path = work / name
+            targets = {target: {'http_proxy.dll': 'windows/x64/http_proxy.dll'}}
+            source = 'a' * 40
+            with zipfile.ZipFile(path, 'w') as bundle:
+                bundle.writestr(f'{path.stem}/http_proxy.dll', b'fixture')
+                bundle.writestr(f'{path.stem}/build-info.json', json.dumps({
+                    'version': version, 'target': target,
+                    'component': 'libhttp_proxy', 'source_commit': source,
+                }))
+            meta = {'version': version, 'source_commit': source, 'assets': [{
+                'name': name, 'target': target, 'component': 'libhttp_proxy',
+                'size': path.stat().st_size, 'sha256': digest(path),
+            }]}
+            manifest = work / 'release-manifest.json'
+            manifest.write_text(json.dumps(meta))
+            checksums = work / 'SHA256SUMS'
+            checksums.write_text(f'{digest(path)}  other.zip\n')
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                stage_native(work, work / 'native', version, targets)
+            checksums.write_text(f'{digest(path)}  {name}\n')
+            stage_native(work, work / 'native', version, targets)
+            self.assertEqual((work / 'native/windows/x64/http_proxy.dll').read_bytes(), b'fixture')
+            meta['source_commit'] = 'b' * 40
+            manifest.write_text(json.dumps(meta))
+            with self.assertRaisesRegex(ValueError, 'provenance'):
+                stage_native(work, work / 'native', version, targets)
 
 
 if __name__ == '__main__':

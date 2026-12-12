@@ -55,12 +55,21 @@ Android retains `com.proxyui.proxy_ui`, Apple direct apps retain
 
 ## Website rules and local control
 
-Open **Website rules** on Windows, Linux, direct-download macOS or Android to
-send new connections for a domain or `*.domain:port` directly or through a
-particular node over TCP or QUIC. Rules persist when the app restarts.
-[Rule editor screenshot](docs/images/local-controller/website-rule-editor.png)
+On Windows, Linux, direct-download macOS and Android, open **Website rules → Route graphs** (2.1.0 with native 0.7.0).
+Choose up to eight endpoints in priority order and set a timeout per node.
+You can make a graph the default for unmatched sites. A domain or `*.example.org:443` can use a different graph, a pinned TCP/QUIC node or a direct connection.
+**Test URL** matches the host and effective port without sending traffic. URL paths and queries are ignored.
 
-On desktop, **Subscription → Local control API** exposes a loopback address and
+When setup fails, the next eligible node takes over. If all nodes fail the connection stops.
+Existing streams and application data are never replayed. Clear the default to restore the usual upstream and automatic routing policy.
+
+**Scheduler** shows the next check, the latest result and recent recoveries.
+The native listener monitors graphs with open connections or recent traffic, sharing checks across matching endpoints.
+It checks every 30 seconds by default, retries failures after 10 seconds and retires idle graphs after five minutes.
+For a proxy with a separate control key, select **Transport only** in probe settings.
+This mode only checks whether the configured transport opens.
+
+On desktop, **Website rules → Agent access** and **Subscription → Local control API** share a loopback address and
 a separate bearer token, both kept across restarts. Agents connect to its MCP
 server at `http://127.0.0.1:<PORT>/mcp`; **Connect an agent** copies the setup
 below with your port and token filled in.
@@ -79,10 +88,12 @@ http_headers = { Authorization = "Bearer <TOKEN>" }
 
 JSON clients such as Cursor or a project's `.mcp.json` take an entry with
 `"type": "http"`, the same `url`, and the `Authorization` header under
-`headers`. Three tools — `get_proxy_state`, `switch_node` and
-`set_website_rule` — read the proxy state, switch nodes and edit website rules,
-and each returns the resulting state. Scripts can also use the REST API that
-`GET /v1/openapi.json` describes. Keep the token out of URLs, logs and prompts;
+`headers`. **Agent access** includes REST and MCP examples for configuring nodes,
+graphs, website rules and probes. Use `resolve_route` to preview a URL,
+`get_node_health` to inspect reachability and `run_node_probe` to queue a check.
+`GET /v1/openapi.json` describes the REST contract. See the
+[routing guide](https://github.com/acking-you/proxy-everything/blob/dev/docs/routing.md) for examples.
+Keep the token out of URLs, logs and prompts.
 **Issue a new token** on the card replaces it.
 
 ## App proxies
@@ -408,23 +419,17 @@ to prevent a capture loop. The picker displays Windows executable icons and
 expandable launcher/child-process trees; choosing a parent application bypasses
 all descendants without persisting volatile child PIDs.
 
-### Trigger Release Build
+### CI and releases
 
-Use GitHub Actions workflow dispatch:
+Code changes to `main` or `dev` run analysis, formatting, widget and packaging tests and a Windows bundle check.
+The native repository runs Flutter integration tests with its newly built DLL.
+A manual Android compile check builds ABI splits without uploading unsigned artifacts.
+
+After increasing the app version and build number, dispatch `build.yaml` on `main` with the matching tag and a published native version.
 
 ```bash
-gh workflow run build.yaml \
-  -f lib_version=<version> \
-  -f create_release=true \
-  -f release_tag=v1.0.0
+gh workflow run build.yaml --ref main -f lib_version=0.7.0 -f create_release=true -f release_tag=v2.1.0
 ```
 
-Parameters:
-- `lib_version`: Native library version
-- `create_release`: Whether to create GitHub release (default: true)
-- `release_tag`: Release tag name (e.g., v1.0.0)
-
-## CI/CD
-
-- **CI** (`ci.yml`): Runs on every push/PR to `main`/`dev` - checks code analysis, formatting, and builds
-- **Release** (`build.yaml`): Manual trigger - builds all platforms and creates GitHub release
+`scripts/stage_native_release.py` verifies every selected archive against the manifest, SHA256SUMS and its embedded build commit.
+Desktop jobs fetch only their own inputs. The workflow publishes a notarized universal DMG, Windows x64 installer and ZIP, Linux x64 archive, three signed Android splits and the signed update manifest.

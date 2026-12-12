@@ -162,7 +162,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
               ],
               if (LocalController.supported) ...[
                 const SizedBox(height: 24),
-                _LocalControllerCard(state.localController),
+                LocalControllerCard(state.localController),
               ],
             ],
           ),
@@ -311,16 +311,16 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
 
 /// The loopback control API: a switch, then the address and token a script
 /// needs, each with its own copy button.
-class _LocalControllerCard extends StatefulWidget {
-  const _LocalControllerCard(this.controller);
+class LocalControllerCard extends StatefulWidget {
+  const LocalControllerCard(this.controller, {super.key});
 
   final LocalController controller;
 
   @override
-  State<_LocalControllerCard> createState() => _LocalControllerCardState();
+  State<LocalControllerCard> createState() => _LocalControllerCardState();
 }
 
-class _LocalControllerCardState extends State<_LocalControllerCard> {
+class _LocalControllerCardState extends State<LocalControllerCard> {
   bool _revealToken = false;
 
   void _copy(String text, String message) {
