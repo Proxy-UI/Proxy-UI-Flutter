@@ -137,6 +137,36 @@ void main() {
         );
         expect(state.websiteRules.rules, isEmpty);
 
+        // A controller edit must reach the same profile as the visible page.
+        final published = await request(
+          'routes/work',
+          method: 'PUT',
+          body: {
+            'id': 'work',
+            'name': 'Work',
+            'chain': [
+              {'node_id': next.nodeId, 'transport': 'tcp'},
+            ],
+            'make_default': true,
+          },
+        );
+        expect(published.$1, 200);
+        expect(state.websiteRules.defaultId, 'work');
+        expect(
+          state.websiteRules.graphs.single.chain.single.nodeId,
+          next.nodeId,
+        );
+        await request('scheduler', method: 'PATCH', body: {'enabled': false});
+        expect(state.websiteRules.policy.enabled, isFalse);
+        await request(
+          'routes/default',
+          method: 'PUT',
+          body: {'graph_id': null},
+        );
+        await request('routes/work', method: 'DELETE');
+        expect(state.websiteRules.graphs, isEmpty);
+        expect(state.websiteRules.defaultId, isNull);
+
         final selection = {
           'node_id': next.nodeId,
           'transport': 'tcp',

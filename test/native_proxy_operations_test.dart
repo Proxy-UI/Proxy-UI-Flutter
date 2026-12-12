@@ -60,16 +60,48 @@ void main() {
         );
         final client = HttpClient()..findProxy = (_) => 'PROXY 127.0.0.1:$port';
         try {
-          final saved = await operations.run(
-            'site_rules',
-            arguments: {
-              'directory': cache.path,
-              'action': 'set',
-              'site': '127.0.0.1:${origin.port}',
-              'target': {'action': 'direct'},
+          Future<Map> change(
+            String action, [
+            Map<String, Object?> args = const {},
+          ]) async {
+            final result = await operations.run(
+              'site_rules',
+              arguments: {'directory': cache.path, 'action': action, ...args},
+            );
+            expect(result['Err'], isNull, reason: '$action failed');
+            return result['Ok'] as Map;
+          }
+
+          final node = {
+            'node_id': 'local',
+            'host': '127.0.0.1',
+            'port': origin.port,
+            'transport': 'tcp',
+          };
+          final saved = await change('set_graph', {
+            'make_default': true,
+            'graph': {
+              'id': 'test',
+              'name': 'Test graph',
+              'chain': [node],
+              'connect_timeout_ms': 500,
             },
-          );
-          expect(saved['Ok']['rules'], hasLength(1));
+          });
+          expect(saved['default_graph'], 'test');
+          expect(saved['status']['running'], isTrue);
+          final result = await change('resolve', {
+            'site': 'https://example.org/a',
+          });
+          expect(result['preview']['chosen'], node);
+          final paused = await change('set_enabled', {'enabled': false});
+          expect(paused['scheduler']['enabled'], isFalse);
+          expect(paused['status']['graphs'].single['active'], isFalse);
+
+          final direct = await change('set', {
+            'site': '127.0.0.1:${origin.port}',
+            'target': {'action': 'direct'},
+          });
+          expect(direct['rules'], hasLength(1));
           final request = await client.getUrl(
             Uri.http('127.0.0.1:${origin.port}', '/'),
           );
@@ -79,6 +111,13 @@ void main() {
           expect(
             await response.transform(utf8.decoder).join(),
             'direct website',
+          );
+          final restored = await change('set_default', {'graph_id': null});
+          expect(restored['default_graph'], isNull);
+          expect(restored['status']['graphs'].single['active'], isFalse);
+          expect(
+            (await change('delete_graph', {'id': 'test'}))['graphs'],
+            isEmpty,
           );
         } finally {
           client.close(force: true);

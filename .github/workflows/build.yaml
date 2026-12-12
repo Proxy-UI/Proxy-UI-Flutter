@@ -23,10 +23,9 @@ env:
   # Keep in step with `.fvmrc`: the local builds are validated on that SDK, and
   # a release built on a different one is a release nobody tested.
   FLUTTER_VERSION: '3.47.8'
-  PRIVATE_REPO: acking-you/proxy-everything
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: cipherrelay-release-${{ inputs.release_tag || github.run_id }}
@@ -56,76 +55,33 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_PAT }}
           LIB_VERSION: ${{ github.event.inputs.lib_version }}
-        run: |
-          # The Android package workflow stages its own native inputs.
-          mkdir -p native/{macos,windows/{x64,arm64},linux/{x64,arm64}}
-          WORK_DIR=$(mktemp -d)
-          trap 'rm -rf "$WORK_DIR"' EXIT
-          gh release download "$LIB_VERSION" -R "$PRIVATE_REPO" \
-            -p SHA256SUMS -p release-manifest.json -D "$WORK_DIR"
+        run: python3 -B scripts/stage_native_release.py desktop "$LIB_VERSION"
 
-          # macOS
-          for target in x86_64-apple-darwin aarch64-apple-darwin; do
-            echo "Downloading macOS: $target"
-            gh release download "$LIB_VERSION" \
-              -R "$PRIVATE_REPO" \
-              -p "libhttp_proxy-${LIB_VERSION}-${target}.tar.gz" \
-              -D "$WORK_DIR"
-            (cd "$WORK_DIR" && sha256sum --ignore-missing -c SHA256SUMS)
-            tar -xzf "$WORK_DIR/libhttp_proxy-${LIB_VERSION}-${target}.tar.gz" -C "$WORK_DIR"
-            cp "$WORK_DIR/libhttp_proxy-${LIB_VERSION}-${target}/libhttp_proxy.dylib" "native/macos/libhttp_proxy-${target}.dylib"
-            # macOS needs root to create a utun device and cannot elevate a
-            # running app, so TUN mode runs in this separately authorized helper.
-            cp "$WORK_DIR/libhttp_proxy-${LIB_VERSION}-${target}/http-proxy-tun-helper" "native/macos/http-proxy-tun-helper-${target}"
-            # Each generated app-proxy launcher runs a copy of this executable.
-            cp "$WORK_DIR/libhttp_proxy-${LIB_VERSION}-${target}/cipherrelay-app-launcher" "native/macos/cipherrelay-app-launcher-${target}"
-          done
-
-          # Windows
-          for target in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
-            echo "Downloading Windows: $target"
-            gh release download "$LIB_VERSION" \
-              -R "$PRIVATE_REPO" \
-              -p "libhttp_proxy-${LIB_VERSION}-${target}.zip" \
-              -D "$WORK_DIR"
-            (cd "$WORK_DIR" && sha256sum --ignore-missing -c SHA256SUMS)
-            unzip -o "$WORK_DIR/libhttp_proxy-${LIB_VERSION}-${target}.zip" -d "$WORK_DIR"
-            case $target in
-              x86_64-pc-windows-msvc) dest="x64" ;;
-              aarch64-pc-windows-msvc) dest="arm64" ;;
-            esac
-            cp "$WORK_DIR/libhttp_proxy-${LIB_VERSION}-${target}/http_proxy.dll" "native/windows/$dest/"
-            cp "$WORK_DIR/libhttp_proxy-${LIB_VERSION}-${target}/cipherrelay-updater.exe" "native/windows/$dest/"
-            cp "$WORK_DIR/libhttp_proxy-${LIB_VERSION}-${target}/cipherrelay-app-launcher.exe" "native/windows/$dest/"
-            cp "$WORK_DIR/libhttp_proxy-${LIB_VERSION}-${target}/wintun.dll" "native/windows/$dest/"
-          done
-
-          # Linux
-          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
-            echo "Downloading Linux: $target"
-            gh release download "$LIB_VERSION" \
-              -R "$PRIVATE_REPO" \
-              -p "libhttp_proxy-${LIB_VERSION}-${target}.tar.gz" \
-              -D "$WORK_DIR"
-            (cd "$WORK_DIR" && sha256sum --ignore-missing -c SHA256SUMS)
-            tar -xzf "$WORK_DIR/libhttp_proxy-${LIB_VERSION}-${target}.tar.gz" -C "$WORK_DIR"
-            case $target in
-              x86_64-unknown-linux-gnu) dest="x64" ;;
-              aarch64-unknown-linux-gnu) dest="arm64" ;;
-            esac
-            cp "$WORK_DIR/libhttp_proxy-${LIB_VERSION}-${target}/libhttp_proxy.so" "native/linux/$dest/"
-          done
-
-          cp "$WORK_DIR/release-manifest.json" native/native-release-manifest.json
-          echo "Downloaded libraries:"
-          find native -type f -name "*.so" -o -name "*.dylib" -o -name "*.dll" -o -name "*.a" | head -50
-
-      - name: Upload native libs artifact
-        uses: actions/upload-artifact@v7.0.2
+      # The collector needs provenance only. No builder downloads another OS's libraries.
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: native-libs
-          path: native/
+          path: native/native-release-manifest.json
           retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: native-macos
+          path: native/macos/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: native-windows
+          path: native/windows/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: native-linux
+          path: native/linux/
+          retention-days: 1
+          if-no-files-found: error
 
   build-macos:
     needs: download-native-libs
@@ -159,8 +115,8 @@ jobs:
 
       - uses: actions/download-artifact@v8.0.2
         with:
-          name: native-libs
-          path: native/
+          name: native-macos
+          path: native/macos/
 
       - name: Create universal binary
         run: |
@@ -196,6 +152,7 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: 'stable'
+          cache: true
 
       - uses: ./.github/actions/setup-fvm
 
@@ -214,7 +171,7 @@ jobs:
       - name: Build macOS app
         run: |
           fvm flutter pub get
-          fvm flutter build macos --release
+          fvm flutter build macos --release --no-pub
 
       - name: Copy dylib and verify install name
         run: |
@@ -290,6 +247,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: macos-dmg
+          compression-level: 0
           path: build/packages/cipherrelay-*-macos-universal.dmg
           if-no-files-found: error
 
@@ -317,13 +275,14 @@ jobs:
 
       - uses: actions/download-artifact@v8.0.2
         with:
-          name: native-libs
-          path: native/
+          name: native-windows
+          path: native/windows/
 
       - uses: subosito/flutter-action@v2.23.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: 'stable'
+          cache: true
 
       - uses: ./.github/actions/setup-fvm
 
@@ -353,6 +312,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: windows-packages
+          compression-level: 0
           path: |
             build/packages/cipherrelay-*-windows-x64-setup.exe
             build/packages/cipherrelay-*-windows-x64.zip
@@ -375,8 +335,8 @@ jobs:
 
       - uses: actions/download-artifact@v8.0.2
         with:
-          name: native-libs
-          path: native/
+          name: native-linux
+          path: native/linux/
 
       - name: Install dependencies
         run: |
@@ -387,13 +347,14 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: 'stable'
+          cache: true
 
       - uses: ./.github/actions/setup-fvm
 
       - name: Build Linux app
         run: |
           fvm flutter pub get
-          fvm flutter build linux --release
+          fvm flutter build linux --release --no-pub
 
       - name: Create archive
         run: |
@@ -407,6 +368,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: linux-tar
+          compression-level: 0
           path: build/packages/cipherrelay-*-linux-x64.tar.gz
           if-no-files-found: error
 
@@ -419,6 +381,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   release:
+    permissions:
+      contents: write
     needs: [build-macos, build-windows, build-linux, build-android]
     runs-on: ubuntu-latest
     if: ${{ github.event.inputs.create_release == 'true' && github.event.inputs.release_tag != '' }}
@@ -473,7 +437,7 @@ jobs:
           body: |
             # CipherRelay Release ${{ github.event.inputs.release_tag }}
 
-            Cross-platform graphical interface for proxy-everything.
+            Under Website rules, group nodes in priority order and assign a graph to a site or to unmatched connections. New connections skip unavailable nodes and return to preferred nodes after recovery. The local controller exposes routes, health checks and diagnostics over REST and MCP.
 
             Native library version: ${{ github.event.inputs.lib_version }}
 

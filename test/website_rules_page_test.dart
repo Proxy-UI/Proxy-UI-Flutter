@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
 import 'package:proxy_ui/src/models/quic_support.dart';
+import 'package:proxy_ui/src/models/route_graph.dart';
 import 'package:proxy_ui/src/providers/proxy_provider.dart';
 import 'package:proxy_ui/src/screens/website_rules_page.dart';
 import 'package:proxy_ui/src/theme/app_theme.dart';
@@ -12,9 +13,13 @@ import 'support/fake_proxy_service.dart';
 
 /// Keeps rules in memory the way the native store answers.
 class _Rules extends FakeProxyService {
-  _Rules()
+  _Rules({this.routing = false})
     : super(quicSupport: {'198.51.100.25:1081': const QuicSupport.at(10811)});
 
+  final bool routing;
+  final graphs = <String, Map>{};
+  String? defaultId;
+  bool enabled = true;
   final changes = <Map<String, Object?>>[];
   final rules = <String, Map<String, Object?>>{};
 
@@ -24,6 +29,13 @@ class _Rules extends FakeProxyService {
     final site = change['site'] as String?;
     final previous = change['previous'] as String?;
     switch (change['action']) {
+      case 'set_graph':
+        final graph = change['graph'] as Map;
+        final id = graph['id'] as String;
+        graphs[id] = graph;
+        if (change['make_default'] == true) defaultId = id;
+      case 'set_enabled':
+        enabled = change['enabled'] as bool;
       case 'set' when site == 'not a site':
         return {'Err': 'invalid_rule'};
       case 'set':
@@ -35,7 +47,15 @@ class _Rules extends FakeProxyService {
         rules.remove(site);
     }
     return {
-      'Ok': {'rules': rules.values.toList()},
+      'Ok': {
+        'rules': rules.values.toList(),
+        if (routing) ...{
+          'graphs': graphs.values.toList(),
+          'default_graph': defaultId,
+          'scheduler': {...const ProbePolicy().toJson(), 'enabled': enabled},
+          'status': {'running': true, 'graphs': [], 'nodes': []},
+        },
+      },
     };
   }
 }
@@ -48,11 +68,15 @@ void main() {
     );
   });
 
-  testWidgets('a node rule pins the endpoint the editor shows', (tester) async {
-    tester.view.physicalSize = const Size(1200, 900);
+  Future<void> showRules(
+    WidgetTester tester,
+    _Rules service, {
+    Size size = const Size(1200, 900),
+    Brightness brightness = Brightness.light,
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final service = _Rules();
     late ProxyState state;
     await tester.runAsync(() async {
       state = ProxyState(service: service);
@@ -69,12 +93,17 @@ void main() {
           locale: const Locale('en'),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          theme: buildAppTheme(Colors.indigo, Brightness.light),
+          theme: buildAppTheme(Colors.indigo, brightness),
           home: const Scaffold(body: WebsiteRulesPage()),
         ),
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  testWidgets('a node rule pins the endpoint the editor shows', (tester) async {
+    final service = _Rules();
+    await showRules(tester, service);
     expect(find.text('No website rules yet'), findsOneWidget);
 
     await tester.tap(find.text('Add rule').first);
@@ -89,7 +118,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Node'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Choose a node'));
+    await tester.tap(find.byType(TextField).last);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, '198.51.100.25');
     await tester.pumpAndSettle();
@@ -143,9 +172,6 @@ void main() {
   testWidgets(
     'compact mobile layout and inline staleness warning render cleanly',
     (tester) async {
-      tester.view.physicalSize = const Size(360, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
       final service = _Rules()
         ..rules['media.example.tv'] = {
           'site': 'media.example.tv',
@@ -157,27 +183,12 @@ void main() {
             'transport': 'tcp',
           },
         };
-      late ProxyState state;
-      await tester.runAsync(() async {
-        state = ProxyState(service: service);
-        while (!state.isInitialized) {
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-        }
-      });
-      addTearDown(state.dispose);
-      await tester.pumpWidget(
-        ChangeNotifierProvider.value(
-          value: state,
-          child: MaterialApp(
-            locale: const Locale('en'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            theme: buildAppTheme(Colors.indigo, Brightness.dark),
-            home: const Scaffold(body: WebsiteRulesPage()),
-          ),
-        ),
+      await showRules(
+        tester,
+        service,
+        size: const Size(360, 800),
+        brightness: Brightness.dark,
       );
-      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(
         find.textContaining('The catalogue now lists 198.51.100.25:1081.'),
@@ -187,6 +198,68 @@ void main() {
       await tester.tap(find.text('Add rule'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'mobile route editor preserves priority through binding and pause',
+    (tester) async {
+      final service = _Rules(routing: true);
+      await showRules(
+        tester,
+        service,
+        size: const Size(360, 800),
+        brightness: Brightness.dark,
+      );
+      Future<void> tap(Finder button) async {
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('New graph'));
+      await tester.enterText(find.byType(TextField), 'Work');
+      for (final address in ['203.0.113.10', '198.51.100.25']) {
+        await tap(find.text('Add node'));
+        await tester.enterText(find.byType(TextField).last, address);
+        await tester.pumpAndSettle();
+        await tap(
+          find
+              .descendant(
+                of: find.byType(AlertDialog).last,
+                matching: find.byType(ListTile),
+              )
+              .first,
+        );
+      }
+      await tap(find.byTooltip('Move up').last);
+      await tap(find.text('Save'));
+      final graph = service.graphs.values.single;
+      expect(service.defaultId, graph['id']);
+      expect((graph['chain'] as List).map((n) => n['host']), [
+        '198.51.100.25',
+        '203.0.113.10',
+      ]);
+
+      await tap(find.text('Add rule').first);
+      await tester.enterText(find.byType(TextField), 'api.example.org');
+      await tap(find.text('Graph'));
+      await tap(find.text('Save'));
+      expect(service.rules.values.single['target'], {
+        'action': 'graph',
+        'graph_id': graph['id'],
+      });
+      await tap(find.text('Scheduler').first);
+      await tap(find.text('Pause schedule'));
+      expect(service.enabled, isFalse);
+      expect(find.text('Resume schedule'), findsOneWidget);
+      await tap(find.text('Probe settings'));
+      await tap(find.text('Cancel'));
+      await tap(find.text('Agent access').first);
+      await tap(find.text('REST'));
+      expect(find.text('GET /v1/scheduler'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 }

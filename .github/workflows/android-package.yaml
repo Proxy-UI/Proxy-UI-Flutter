@@ -58,27 +58,8 @@ jobs:
           LIB_VERSION: ${{ inputs.lib_version }}
         run: |
           set -euo pipefail
-          [[ "$LIB_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          WORK=$(mktemp -d)
-          trap 'rm -rf "$WORK"' EXIT
-          REPO=acking-you/proxy-everything
-          gh release download "$LIB_VERSION" -R "$REPO" -p release-manifest.json -D "$WORK"
-          SOURCE=$(jq -er --arg version "$LIB_VERSION" 'select(.version == $version) | .source_commit | select(test("^[0-9a-f]{40}$"))' "$WORK/release-manifest.json")
-          for pair in aarch64-linux-android:arm64-v8a armv7-linux-androideabi:armeabi-v7a x86_64-linux-android:x86_64; do
-            target=${pair%:*}
-            abi=${pair#*:}
-            name="libhttp_proxy-$LIB_VERSION-$target"
-            archive="$name.tar.gz"
-            sha=$(jq -er --arg name "$archive" --arg target "$target" '
-              [.assets[] | select(.name == $name and .target == $target and .component == "libhttp_proxy")] |
-              select(length == 1) | .[0].sha256 | select(test("^[0-9a-f]{64}$"))' "$WORK/release-manifest.json")
-            gh release download "$LIB_VERSION" -R "$REPO" -p "$archive" -D "$WORK"
-            (cd "$WORK" && printf '%s  %s\n' "$sha" "$archive" | sha256sum --strict -c -)
-            mkdir -p "native/android/$abi"
-            tar -xOzf "$WORK/$archive" "$name/libhttp_proxy.so" > "native/android/$abi/libhttp_proxy.so"
-            test -s "native/android/$abi/libhttp_proxy.so"
-          done
-          echo "source_commit=$SOURCE" >> "$GITHUB_OUTPUT"
+          python3 -B scripts/stage_native_release.py android "$LIB_VERSION"
+          jq -er '"source_commit=" + .source_commit' native/native-release-manifest.json >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
@@ -101,6 +82,7 @@ jobs:
           name: unsigned-android-apks
           path: build/app/outputs/flutter-apk/app-*-release.apk
           if-no-files-found: error
+          compression-level: 0
           retention-days: 1
 
   sign:
@@ -147,4 +129,5 @@ jobs:
           name: android-apks
           path: android-apks/*.apk
           if-no-files-found: error
+          compression-level: 0
           retention-days: 1
