@@ -6,6 +6,13 @@ On Windows, Linux and standalone macOS, choose **Local proxy → ⋮ → Start l
 
 Desktop TUN and Android VPN block captured non-DNS UDP by default. In **Proxy Configuration**, enable **SOCKS5 UDP** to use a compatible server or explicitly enable **Direct UDP fallback** to allow that traffic outside the proxy when SOCKS5 UDP is off. Upgrades preserve saved settings. Check both switches on older installations.
 
+On Windows, **Nodes → Test all** checks each proxy through an encrypted session.
+With 2.3.1 and native 0.9.1, TUN confirms a physical host route for QUIC dials
+and for native TCP connections that Windows rejects with error 10049. The same
+IP is routed on the physical interface for other apps while the route exists.
+Temporary routes expire after the last connection closes. Select a failed node
+to read or copy its full diagnostic, including the final Windows error.
+
 ## macOS editions
 
 CipherRelay (formerly Proxy UI) keeps a direct-download edition and a separate

@@ -940,10 +940,10 @@ class _Notice extends StatelessWidget {
           Icon(icon, size: 18, color: onColor),
           const SizedBox(width: 10),
           Expanded(
+            // The OS error is often the last line of a nested native error.
+            // The details panel already scrolls, even on narrow screens.
             child: Text(
               text,
-              maxLines: 4,
-              overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: onColor),
             ),
