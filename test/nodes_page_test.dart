@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
@@ -271,16 +272,22 @@ void main() {
     // and a refusal is shown in the runtime's own words until retried.
     service.supportsLiveTunSwitch = true;
     service.switchResult = ProxyResult.runtimeError;
-    service.switchError = 'QUIC handshake failed: certificate name mismatch';
+    service.switchError =
+        'connect: upstream\n'
+        'I/O error: connect native proxy session\n\n'
+        'Caused by this error:\n'
+        'Cannot assign requested address (os error 10049)';
     await tester.tap(find.byKey(const Key('node-connect')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('node-switch-restarts-tun')), findsNothing);
+    final error = find.descendant(
+      of: find.byKey(const Key('node-switch-error')),
+      matching: find.text(service.switchError!),
+    );
+    expect(error, findsOneWidget);
     expect(
-      find.descendant(
-        of: find.byKey(const Key('node-switch-error')),
-        matching: find.text(service.switchError!),
-      ),
-      findsOneWidget,
+      tester.renderObject<RenderParagraph>(error).didExceedMaxLines,
+      isFalse,
     );
 
     service.switchResult = ProxyResult.ok;
