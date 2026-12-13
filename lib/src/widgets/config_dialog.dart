@@ -480,6 +480,16 @@ class _ConfigDialogState extends State<ConfigDialog> {
                           value: _udpEnabled,
                           onChanged: (v) => setState(() => _udpEnabled = v),
                         ),
+                        if (!BuildCapabilities.usesPacketTunnel)
+                          SwitchListTile(
+                            title: Text(context.l10n.directUdpFallback),
+                            subtitle: Text(
+                              context.l10n.whenSocksUdpIsOffSendVpnTunUdp,
+                            ),
+                            value: _udpDirectFallback,
+                            onChanged: (v) =>
+                                setState(() => _udpDirectFallback = v),
+                          ),
                         SwitchListTile(
                           key: const Key('tunFakeIpSwitch'),
                           title: Text(context.l10n.tunFakeIp),
@@ -526,16 +536,6 @@ class _ConfigDialogState extends State<ConfigDialog> {
                             helperMaxLines: 4,
                           ),
                         ),
-                        if (!BuildCapabilities.usesPacketTunnel)
-                          SwitchListTile(
-                            title: Text(context.l10n.directUdpFallback),
-                            subtitle: Text(
-                              context.l10n.whenSocksUdpIsOffSendVpnTunUdp,
-                            ),
-                            value: _udpDirectFallback,
-                            onChanged: (v) =>
-                                setState(() => _udpDirectFallback = v),
-                          ),
                         if (!BuildCapabilities.isMacAppStore)
                           SwitchListTile(
                             title: Text(context.l10n.reverseGeo),

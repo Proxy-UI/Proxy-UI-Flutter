@@ -4,6 +4,8 @@ A cross-platform Flutter GUI for encrypted proxy client.
 
 On Windows, Linux and standalone macOS, choose **Local proxy → ⋮ → Start local port only** on the dashboard. Applications can connect to the configured port on `127.0.0.1`. The next ordinary connection uses the saved preferences. **Stop and restore network settings** closes the listener, waits for TUN cleanup and retries pending network recovery.
 
+Desktop TUN and Android VPN block captured non-DNS UDP by default. In **Proxy Configuration**, enable **SOCKS5 UDP** to use a compatible server or explicitly enable **Direct UDP fallback** to allow that traffic outside the proxy when SOCKS5 UDP is off. Upgrades preserve saved settings. Check both switches on older installations.
+
 ## macOS editions
 
 CipherRelay (formerly Proxy UI) keeps a direct-download edition and a separate

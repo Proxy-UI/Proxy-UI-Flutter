@@ -289,7 +289,7 @@ class ProxyService {
     String? sessionKey,
     bool autoProxy = true,
     bool udpEnabled = false,
-    bool udpDirectFallback = true,
+    bool udpDirectFallback = false,
     bool tunEnabled = false,
     bool tunFakeIp = false,
     String tunDnsServer = '',

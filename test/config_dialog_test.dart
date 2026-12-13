@@ -81,6 +81,10 @@ void main() {
     expect(_field(tester, 'server-host'), 'node.example');
     expect(_field(tester, 'server-port'), '10811');
     expect(find.text('Server port (UDP)'), findsOneWidget);
+    // QUIC uses UDP for the carrier only. It must never opt users into a
+    // physical bypass for their applications.
+    final fallback = find.widgetWithText(SwitchListTile, 'Direct UDP fallback');
+    expect(tester.widget<SwitchListTile>(fallback).value, isFalse);
     expect(find.byKey(const Key('quic-help')), findsOneWidget);
     // Nothing is running, so applying only saves and says nothing about it.
     expect(find.byKey(const Key('apply-impact')), findsNothing);
@@ -89,6 +93,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(state.config.serverHost, 'quic://node.example');
     expect(state.config.serverPort, 10811);
+    expect(state.config.udpDirectFallback, isFalse);
     // Let the confirmation toasts run out.
     await tester.pump(const Duration(seconds: 4));
   });
@@ -98,7 +103,11 @@ void main() {
   ) async {
     final state = await _state(tester);
     state.updateConfig(
-      state.config.copyWith(serverHost: 'quic://node.example', serverPort: 1),
+      state.config.copyWith(
+        serverHost: 'quic://node.example',
+        serverPort: 1,
+        udpDirectFallback: true,
+      ),
     );
     await _open(tester, state);
     expect(_carrier(tester), {UpstreamTransport.quic});
@@ -111,6 +120,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(state.config.serverHost, 'node.example');
     expect(state.config.serverPort, 1);
+    expect(state.config.udpDirectFallback, isTrue);
     await tester.pump(const Duration(seconds: 4));
   });
 

@@ -6,10 +6,10 @@ void main() {
     final config = ProxyConfigModel();
 
     expect(config.udpEnabled, isFalse);
-    expect(config.udpDirectFallback, isTrue);
+    expect(config.udpDirectFallback, isFalse);
     expect(config.allowLan, isFalse);
     expect(config.toJson()['udpEnabled'], isFalse);
-    expect(config.toJson()['udpDirectFallback'], isTrue);
+    expect(config.toJson()['udpDirectFallback'], isFalse);
     expect(config.toJson()['allowLan'], isFalse);
   });
 
@@ -20,7 +20,7 @@ void main() {
     });
 
     expect(config.udpEnabled, isFalse);
-    expect(config.udpDirectFallback, isTrue);
+    expect(config.udpDirectFallback, isFalse);
     expect(config.tunEnabled, isFalse);
     expect(config.tunBypassProcesses, isEmpty);
     expect(config.allowLan, isFalse);
@@ -51,15 +51,12 @@ void main() {
     expect(config.copyWith(allowLan: false).allowLan, isFalse);
   });
 
-  test('strict TUN UDP blocking round-trips and survives copyWith', () {
-    final config = ProxyConfigModel.fromJson({
-      'udpEnabled': false,
-      'udpDirectFallback': false,
-    });
-
-    expect(config.udpDirectFallback, isFalse);
-    expect(config.toJson()['udpDirectFallback'], isFalse);
-    expect(config.copyWith(serverPort: 8443).udpDirectFallback, isFalse);
+  test('direct UDP fallback requires opt-in and preserves saved choices', () {
+    for (final allow in [true, false]) {
+      final config = ProxyConfigModel.fromJson({'udpDirectFallback': allow});
+      final restored = ProxyConfigModel.fromJson(config.toJson());
+      expect(restored.copyWith(serverPort: 8443).udpDirectFallback, allow);
+    }
   });
 
   test('TUN process names are normalized and preserved by copyWith', () {
