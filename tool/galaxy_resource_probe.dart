@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:proxy_ui/src/models/node_health.dart';
 import 'package:proxy_ui/src/models/node_model.dart';
 import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_canvas.dart';
+import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_flows.dart';
 import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_geometry.dart';
 import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_model.dart';
 import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_painter.dart';
@@ -130,6 +131,7 @@ class _ProbeState extends State<_Probe> with WidgetsBindingObserver {
   final _timings = <FrameTiming>[];
   Timer? _report;
   bool _showGalaxy = false;
+  bool _showRoutes = false;
   int _sample = 0;
   bool _suite = false;
   String? _selected;
@@ -172,6 +174,7 @@ class _ProbeState extends State<_Probe> with WidgetsBindingObserver {
     if (suite.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (suite == 'hierarchy') _hierarchySuite();
+        if (suite == 'idle') _idleSuite();
         if (suite == 'desktop') _desktopSuite();
         if (suite == 'raster') _rasterSuite();
       });
@@ -188,6 +191,7 @@ class _ProbeState extends State<_Probe> with WidgetsBindingObserver {
     _report?.cancel();
     _timings.clear();
     final focusLosses = _focusLosses;
+    final initialState = WidgetsBinding.instance.lifecycleState;
     final done = Completer<Map<String, Object?>>();
     final sample = ++_sample;
     final started = DateTime.now().millisecondsSinceEpoch;
@@ -239,6 +243,8 @@ class _ProbeState extends State<_Probe> with WidgetsBindingObserver {
         'rss_bytes': ProcessInfo.currentRss,
         'sprite_bytes': PlanetAtlas.liveBytes,
         'unfocused': _focusLosses - focusLosses,
+        'start_state': initialState?.name,
+        'end_state': WidgetsBinding.instance.lifecycleState?.name,
         'build': distribution([
           for (final frame in _timings) frame.buildDuration.inMicroseconds,
         ]),
@@ -253,9 +259,41 @@ class _ProbeState extends State<_Probe> with WidgetsBindingObserver {
     return done.future;
   }
 
-  /// Frame times while the camera moves, in a typical and a busy scene and
-  /// both themes: the overview drifting, then flights between a country, one
-  /// of its nodes and the overview. Each sample also reports resident memory
+  /// A connected single node and the maximum visible set of active paths.
+  /// Let cached images and the engine's timing batches settle before sampling.
+  Future<void> _idleSuite() async {
+    if (_suite) return;
+    setState(() {
+      _suite = true;
+      _scene = _default;
+      _showGalaxy = true;
+      _selected = null;
+    });
+    try {
+      for (final phase in ['single', 'routed', 'focused']) {
+        if (!mounted) return;
+        setState(() {
+          _showRoutes = phase != 'single';
+          if (phase == 'focused') _selected = _scene.systems.first.id;
+        });
+        await Future<void>.delayed(const Duration(seconds: 3));
+        if (!mounted) return;
+        await _measure('idle-$phase', duration: const Duration(seconds: 10));
+      }
+      _log({'event': 'idle-complete'});
+    } finally {
+      if (mounted) {
+        setState(() {
+          _suite = false;
+          _showRoutes = false;
+          _selected = null;
+        });
+      }
+    }
+  }
+
+  /// Frame times for active interaction in both themes and scene sizes.
+  /// Each sample also reports resident memory
   /// and the planet images' bytes; its `started_ms`/`utc_ms` window lines up
   /// an outside `footprint` sampler, which counts the GPU memory RSS omits.
   Future<void> _rasterSuite() async {
@@ -290,29 +328,22 @@ class _ProbeState extends State<_Probe> with WidgetsBindingObserver {
             _selected = null;
             _showGalaxy = true;
           });
-          // Let the entrance, the flags and the theme's images settle.
-          for (var i = 0; i < 3; i++) {
-            await wait(1000);
-            _controller.reset();
+          await wait(3000);
+          // Reset no longer starts automatic rotation. Drive the same
+          // focus commands as the UI for the full eight-second sample.
+          for (final (mode, target) in [
+            ('overview', null),
+            ('focus', _scene.systems.first.planets.first.id),
+          ]) {
+            await sample('raster-$label-$mode', () async {
+              for (var i = 0; i < 12 && mounted; i++) {
+                setState(
+                  () => _selected = i.isEven ? _scene.systems.first.id : target,
+                );
+                await wait(667);
+              }
+            });
           }
-          await sample('raster-$label-overview', () async {
-            for (var i = 0; i < 4; i++) {
-              _controller.reset();
-              await wait(2000);
-            }
-          });
-          await sample('raster-$label-focus', () async {
-            for (final id in [
-              _scene.systems.first.id,
-              _scene.systems.first.planets.first.id,
-              _scene.systems[1].id,
-              null,
-            ]) {
-              if (!mounted) return;
-              setState(() => _selected = id);
-              await wait(2000);
-            }
-          });
         }
       }
       _log({'event': 'raster-complete'});
@@ -321,6 +352,7 @@ class _ProbeState extends State<_Probe> with WidgetsBindingObserver {
         setState(() {
           _suite = false;
           _scene = _default;
+          _selected = null;
         });
       }
     }
@@ -376,7 +408,7 @@ class _ProbeState extends State<_Probe> with WidgetsBindingObserver {
       setState(() => _showGalaxy = true);
       await settle(10);
       await sample('windows-galaxy-idle');
-      _controller.reset();
+      setState(() => _selected = _scene.systems.first.id);
       await sample('windows-interaction', 8);
       _controller.reset();
       await windowManager.blur();
@@ -413,6 +445,7 @@ class _ProbeState extends State<_Probe> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive) _focusLosses++;
     _log({'event': 'lifecycle', 'state': state.name});
     if (_suite) return;
     if (state == AppLifecycleState.paused ||
@@ -427,6 +460,47 @@ class _ProbeState extends State<_Probe> with WidgetsBindingObserver {
     SchedulerBinding.instance.removeTimingsCallback(_onTimings);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  Widget _canvas(BuildContext context) {
+    final hubs = <GalaxyHub>[
+      if (_showRoutes)
+        for (var i = 0; i < 4; i++)
+          (
+            id: 'g$i',
+            name: 'Graph $i',
+            slot: i,
+            color: routeColor(Theme.of(context).colorScheme, i),
+            density: 2,
+            guide: false,
+            active: true,
+            flowing: true,
+          ),
+    ];
+    return GalaxyCanvas(
+      key: ObjectKey(_scene),
+      scene: _scene,
+      text: _text,
+      selected: _selected,
+      onSelect: (selected) => setState(() => _selected = selected),
+      controller: _controller,
+      showUpstream: !_showRoutes,
+      hubs: hubs,
+      routes: [
+        if (_showRoutes)
+          for (var i = 0; i < 24; i++)
+            (
+              system: _scene.systems[i % 12],
+              planet: _scene.systems[i % 12].planets[i ~/ 12],
+              hub: hubs[i ~/ 6],
+              lane: 0,
+              density: 2,
+              guide: false,
+              active: true,
+              flowing: true,
+            ),
+      ],
+    );
   }
 
   @override
@@ -474,7 +548,11 @@ class _ProbeState extends State<_Probe> with WidgetsBindingObserver {
               ),
               TextButton(
                 onPressed: () {
-                  _controller.reset();
+                  setState(
+                    () => _selected = _selected == null
+                        ? _scene.systems.first.id
+                        : null,
+                  );
                   _measure('interaction');
                 },
                 child: const Text('Animate'),
@@ -484,18 +562,7 @@ class _ProbeState extends State<_Probe> with WidgetsBindingObserver {
         ),
         Expanded(
           child: _showGalaxy
-              ? IgnorePointer(
-                  ignoring: _suite,
-                  child: GalaxyCanvas(
-                    key: ObjectKey(_scene),
-                    scene: _scene,
-                    text: _text,
-                    selected: _selected,
-                    onSelect: (selected) =>
-                        setState(() => _selected = selected),
-                    controller: _controller,
-                  ),
-                )
+              ? IgnorePointer(ignoring: _suite, child: _canvas(context))
               : const SizedBox.expand(),
         ),
       ],

@@ -110,11 +110,11 @@ void main() {
     final view = GalaxyView();
     addTearDown(view.dispose);
     final lost = node('203.0.113.9:1081', '', health: NodeHealth.untested);
-    view.update(buildGalaxyScene([lost, node('a:1', 'JP')]), first: true);
+    view.update(buildGalaxyScene([lost, node('a:1', 'JP')]));
     view.time = 5;
     view.update(
       buildGalaxyScene([node('203.0.113.9:1081', 'US'), node('a:1', 'JP')]),
-      first: false,
+      animate: true,
     );
     expect(view.migrations.keys, [lost.id]);
     expect(view.appeared, isEmpty);

@@ -1,11 +1,14 @@
 # Galaxy resource verification
 
 The mobile dashboard only computes node summaries. Galaxy canvases are mounted
-when their page is visible. The desktop dashboard retains its map. The camera
-stops scheduling frames when transitions settle. Interaction follows
-screen vsync for a finite six-second ambient interval; camera integration clamps
-long pauses without stretching the interaction. Reduced motion skips decorative
-transitions. The Ticker is stopped entirely at rest, on backgrounding and disposal.
+when their page is visible. The desktop dashboard retains its map. Opening a
+connected map draws its fitted view directly. Only pointer movement, gestures, keyboard
+commands or selecting a body can start the vsync ticker. It coalesces input
+over 120 ms and stops as soon as the gesture and easing settle. There is no
+automatic return to overview. Use Reset to restore the initial framing.
+Changing visibility or enabling reduced motion cancels the interaction.
+Refreshing assets, node locations or health can invalidate a still view once
+without starting a clock.
 
 Native 0.6.5 adds the independent `galaxy-geometry` Rust crate. A single bounded,
 allocation-free leaf FFI call projects and clips cached world-space orbit meshes
@@ -41,23 +44,16 @@ from invalidating the map.
 
 ## Route flow
 
-The flow view appears for an assigned graph. It defers the catalogue layout
-until the user opens the catalogue or inspects a node. The static sky has its
-own repaint boundary and releases the rendered backdrop when hidden. Flow
-lines use a separate painter. Flags, labels and hit targets are regular
-accessible widgets. A viewport shows at most seven endpoint rows. More pins
-and graphs are paged, and the graph filter can jump directly to a named graph.
-The 3D catalogue draws up to 24 paths, reserving room for every member of the
-chosen graph. Both views distinguish open streams, recently selected exits,
-older successful selections and configured alternatives.
+The dashboard and the catalogue share one galaxy renderer. It draws the
+ordinary upstream or up to four graph satellites and 24 exit paths, reserving
+space for the inspected chain. One path painter projects each arc once for
+both the curve and its moving lights. The lights use the camera's time.
+The 30 Hz trail timer from 2.4.0 and its extra composited layer are gone.
 
-One periodic timer per visible map drives the trail painter at about 30 Hz.
-It stops when the view is covered, inactive or disposed, when there are no
-visible moving paths and when the user requests reduced motion. A separate
-repaint boundary keeps the settled camera, background, labels and planets out
-of trail updates. The two layers share each camera projection. Cubic curves
-are evaluated directly for each pulse. The 3D sky only follows camera or scene
-changes, even if a long connection keeps the trail moving.
+An established stream still has a ring. Open or recently selected exits keep
+lights in place when there is no input. Their density reflects successful
+selections over the last minute. Older selections use faint lines and standby
+paths use dots. A change to the counts does not restart motion.
 
 Visible consumers share one one-second sample from the native worker.
 A lightweight `site_rules` request with `action: traffic` reads only activity
@@ -72,6 +68,31 @@ library can show configured pins without advertising observed selections.
 late reads, the full 64 × 8 profile on a narrow screen, a stale pin, navigation
 preserving a draft server address while editing a graph, exact QUIC pins,
 single-node mode and promotion.
+
+### Idle CPU on macOS, 2.4.1
+
+A Flutter profile build on Apple silicon rendered the same connected scene
+with 240 synthetic nodes in 12 countries before and after the change. The
+window stayed in the foreground throughout each accepted sample. We counted
+Flutter frames and divided process CPU time by elapsed wall time, with 100%
+representing one logical core. Each row covers ten seconds.
+
+| View | 2.4.0 frames | 2.4.1 frames | 2.4.0 CPU | 2.4.1 CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Single upstream | 303 | 0 | 15.4% | 0.1% |
+| Four graphs, 24 active exits | 304 | 0 | 19.6% | 0.1% |
+| Same graphs, starting 2.2 s after focus | 613 | 0 | 49.7% | 0.1% |
+
+The last row includes the old automatic drift period. Each new sample used
+one 10 ms increment of the process CPU counter, so the low figures are
+approximate. These measurements isolate rendering. They exclude forwarding,
+probes, changing traffic statistics and the system compositor.
+
+Run the connected idle cases from the app directory with
+`fvm flutter run --profile -d macos -t tool/galaxy_resource_probe.dart --dart-define=GALAXY_PROBE_SUITE=idle`.
+The probe waits three seconds for each scene to settle, then samples for ten
+seconds. Compare the process CPU time at each sample boundary. Discard samples
+with a focus loss or a start or end state other than `resumed`.
 
 ### macOS profile sample for 2.3.0
 

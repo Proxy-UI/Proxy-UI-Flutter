@@ -67,9 +67,12 @@ Future<void> frames(WidgetTester tester, int count) async {
   }
 }
 
-Future<void> settleGalaxy(WidgetTester tester) async {
-  // Exercise the complete finite interaction and camera settling interval.
-  await frames(tester, 600);
+Future<void> expectIdle(WidgetTester tester) async {
+  // pump() services a timer's frame before returning. Advance the clock
+  // without drawing so a separate layer cannot silently repaint at idle.
+  expect(tester.binding.transientCallbackCount, 0);
+  await tester.binding.delayed(const Duration(seconds: 10));
+  expect(tester.binding.hasScheduledFrame, isFalse);
 }
 
 void main() {
@@ -88,16 +91,14 @@ void main() {
     'a populated connected galaxy rests without scheduling idle frames',
     (tester) async {
       await tester.pumpWidget(app(scene()));
-      await settleGalaxy(tester);
+      await tester.pumpAndSettle();
       final view = viewOf(tester);
-      final time = view.time;
-      var repaints = 0;
-      view.addListener(() => repaints++);
-      await frames(tester, 600);
-      expect(view.time, time);
-      expect(repaints, 0);
-      expect(tester.binding.transientCallbackCount, 0);
-      expect(tester.binding.hasScheduledFrame, isFalse);
+      await expectIdle(tester);
+      expect(view.time, 0, reason: 'Opening a connected view is static.');
+      await tester.pumpWidget(app(scene(count: 81, country: 'JP')));
+      await tester.pumpAndSettle();
+      await expectIdle(tester);
+      expect(view.time, 0, reason: 'Catalogue updates do not start motion.');
       await tester.pumpWidget(const SizedBox());
     },
     variant: supportedPlatforms,
@@ -107,7 +108,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(app(scene()));
-    await settleGalaxy(tester);
+    await tester.pumpAndSettle();
     final view = viewOf(tester);
     final camera = view.camera;
     final sky = find.byKey(const Key('galaxy-canvas'));
@@ -141,7 +142,7 @@ void main() {
     await frames(tester, 10);
     expect(camera.heading, camera.yaw);
     expect(camera.elevation, camera.tilt);
-    expect(find.byKey(const Key('route-motion')), findsNothing);
+    await expectIdle(tester);
     await cursor.removePointer();
     await tester.pumpWidget(const SizedBox());
   });
@@ -150,29 +151,23 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(app(scene()));
-    await settleGalaxy(tester);
+    await tester.pumpAndSettle();
     final view = viewOf(tester);
-    await tester.drag(
-      find.byKey(const Key('galaxy-canvas')),
-      const Offset(90, 35),
-    );
+    final gesture = await tester.startGesture(const Offset(100, 80));
+    await gesture.moveBy(const Offset(42, 15));
     await tester.pump();
-    var repaints = 0;
-    view.addListener(() => repaints++);
-    final before = view.time;
-    expect(
-      tester.binding.transientCallbackCount,
-      1,
-      reason: 'An active interaction schedules the next display frame',
-    );
-    await frames(tester, 120);
-    expect(view.time, greaterThan(before));
-    expect(repaints, 120);
-    await settleGalaxy(tester);
-    final restingTime = view.time;
-    await frames(tester, 120);
-    expect(view.time, restingTime);
-    expect(tester.binding.transientCallbackCount, 0);
+    final yaw = view.camera.yaw;
+    for (var i = 0; i < 12; i++) {
+      await gesture.moveBy(const Offset(6, 2));
+      await frames(tester, 1);
+    }
+    expect(view.camera.yaw, isNot(yaw));
+    expect(view.time, greaterThan(0));
+    await gesture.up();
+    await frames(tester, 60);
+    final angle = view.camera.heading;
+    await expectIdle(tester);
+    expect(view.camera.heading, angle);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -180,7 +175,7 @@ void main() {
     'background and detached engines do not tick, resume has no time jump',
     (tester) async {
       await tester.pumpWidget(app(scene()));
-      await settleGalaxy(tester);
+      await tester.pumpAndSettle();
       final view = viewOf(tester);
       await tester.drag(
         find.byKey(const Key('galaxy-canvas')),
@@ -205,8 +200,7 @@ void main() {
       await tester.pump();
       await frames(tester, 2);
       expect(view.time - time, lessThan(0.06));
-      await settleGalaxy(tester);
-      expect(tester.binding.transientCallbackCount, 0);
+      await expectIdle(tester);
       await tester.pumpWidget(const SizedBox());
     },
     variant: supportedPlatforms,
@@ -237,10 +231,10 @@ void main() {
     () {
       final view = GalaxyView();
       addTearDown(view.dispose);
-      view.update(scene(count: 1), first: true);
-      view.update(scene(count: 2, country: 'JP'), first: false);
+      view.update(scene(count: 1));
+      view.update(scene(count: 2, country: 'JP'), animate: true);
       expect(view.busy, isTrue);
-      view.update(GalaxyScene.empty, first: false);
+      view.update(GalaxyScene.empty, animate: true);
       view.time = 3;
       view.expireTransitions();
       expect(view.busy, isFalse);
