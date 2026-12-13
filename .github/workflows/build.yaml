@@ -427,6 +427,29 @@ jobs:
           python3 scripts/sign_release_manifest.py release/release-manifest.json --key "$KEY"
           python3 scripts/sign_release_manifest.py release/release-manifest.json --verify scripts/update_signing_key.pub.pem
 
+      - name: Prepare release notes
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          LIB_VERSION: ${{ inputs.lib_version }}
+        run: |
+          set -euo pipefail
+          notes="docs/releases/$RELEASE_TAG.md"
+          {
+            if [[ -f "$notes" ]]; then
+              cat "$notes"
+              echo
+            fi
+            echo "[Native $LIB_VERSION](https://github.com/acking-you/proxy-everything/releases/tag/$LIB_VERSION)"
+            echo
+            echo "## Downloads"
+            echo "- **macOS** — signed and notarized universal DMG for Intel and Apple Silicon"
+            echo "- **Windows** — x64 installer or portable ZIP"
+            echo "- **Linux** — x64 tar.gz archive"
+            echo "- **Android** — signed APKs for arm64-v8a, armeabi-v7a and x86_64"
+            echo
+            echo "The signed release manifest lists the source commits, checksums and package verification results."
+          } > release-notes.md
+
       - name: Create Release
         uses: softprops/action-gh-release@v3.0.3
         with:
@@ -434,23 +457,5 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: "CipherRelay ${{ github.event.inputs.release_tag }}"
           draft: ${{ inputs.draft_release }}
-          body: |
-            # CipherRelay Release ${{ github.event.inputs.release_tag }}
-
-            - Follow each named graph from this device to its actual exits. Larger planets and thicker paths show more successful routes in the last minute. Rings indicate open streams.
-            - Open a graph to inspect its pinned endpoints, website matches and live counts. Route details are also accessible from proxy settings.
-            - New graph names regain keyboard focus if the input method disconnects during the opening transition.
-
-            路由星系展示本机、路由图与实际出口。线宽和星球大小随近一分钟的成功选路次数变化，光环表示仍有连接。可从代理配置查看路由详情和编辑链条。修复首次打开新建路由图时可能无法输入名称的问题。
-
-            Native library version: ${{ github.event.inputs.lib_version }}
-
-            ## Downloads
-            - **macOS**: Developer ID signed and Apple notarized universal DMG (Intel / Apple Silicon)
-            - **Windows**: Installer (fastforge) or portable package
-            - **Linux**: tar.gz archive
-            - **Android**: Signed split APKs for arm64-v8a, armeabi-v7a and x86_64.
-
-            See the release manifest for source commits, artifact checksums,
-            macOS signing/notarization, and completed package verification.
+          body_path: release-notes.md
           files: release/*

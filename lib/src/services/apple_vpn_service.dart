@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
+
+import '../models/traffic_usage.dart';
 
 class AppleVpnService {
   static const _channel = MethodChannel('com.proxyui/apple_vpn');
@@ -43,6 +46,16 @@ class AppleVpnService {
 
   Future<void> stop() async {
     _apply(await _channel.invokeMapMethod<String, dynamic>('stop'));
+  }
+
+  Future<Map<String, dynamic>> trafficUsage({String? knownToday}) async {
+    final json = await _channel
+        .invokeMethod<String>('trafficUsage', knownToday)
+        .timeout(const Duration(seconds: 8));
+    if (json == null) {
+      return {'today': usageDate(DateTime.now()), 'days': const []};
+    }
+    return jsonDecode(json) as Map<String, dynamic>;
   }
 
   Future<void> switchUpstream(String host, int port) async {

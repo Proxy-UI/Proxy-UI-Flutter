@@ -13,6 +13,23 @@ IP is routed on the physical interface for other apps while the route exists.
 Temporary routes expire after the last connection closes. Select a failed node
 to read or copy its full diagnostic, including the final Windows error.
 
+## Traffic usage
+
+**Usage** keeps 30 local calendar days, including today. Switch between 7 and
+30 days, select a date on the chart or calendar, and choose **Daily** or
+**Period** to rank nodes. Tap a row for its own history. A phone shows the
+same controls above a stacked list. **More** holds additional destinations
+when five navigation slots are insufficient.
+
+The dashboard counts uploads and downloads successfully forwarded through
+proxy nodes. A fallback charges only the successful endpoint. Direct and
+bypassed connections, node probes and protocol overhead are excluded.
+Local-only runs leave the stored counters unchanged. Historical totals start
+with the first connection on a version that records usage. A visible dashboard
+refreshes the current day while connected. The authenticated desktop API and
+MCP tool expose the same counters through `GET /v1/usage` and
+`get_traffic_usage`.
+
 ## macOS editions
 
 CipherRelay (formerly Proxy UI) keeps a direct-download edition and a separate

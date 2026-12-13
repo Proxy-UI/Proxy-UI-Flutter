@@ -69,6 +69,24 @@ final class AppleVpnController: NSObject, FlutterStreamHandler {
       }
     case "start": start(call.arguments, result: result)
     case "stop": stop(result: result)
+    case "trafficUsage":
+      // An unconfigured install has no extension profile and no history.
+      guard manager?.protocolConfiguration != nil else { result(nil); return }
+      guard let session = manager?.connection as? NETunnelProviderSession else {
+        result(FlutterError(code: "usage_unavailable", message: "No VPN session", details: nil)); return
+      }
+      do {
+        let known = call.arguments as? String ?? ""
+        let data = try JSONSerialization.data(withJSONObject: ["operation": "trafficUsage", "knownToday": known])
+        try session.sendProviderMessage(data) { response in
+          DispatchQueue.main.async {
+            guard let response = response, let json = String(data: response, encoding: .utf8) else {
+              result(FlutterError(code: "usage_unavailable", message: "VPN history unavailable", details: nil)); return
+            }
+            result(json)
+          }
+        }
+      } catch { result(flutterError(error)) }
     case "probeNode", "switchUpstream":
       guard let session = manager?.connection as? NETunnelProviderSession,
         session.status == .connected || session.status == .reasserting,

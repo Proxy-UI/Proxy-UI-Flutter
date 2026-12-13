@@ -83,6 +83,9 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
   final ValueNotifier<int> logRevision = ValueNotifier<int>(0);
   int _minLogLevel = ProxyService.defaultLogLevel;
 
+  Future<Map<String, dynamic>> trafficUsage({String? knownToday}) =>
+      _service.trafficUsage(knownToday: knownToday);
+
   /// Website rules and the loopback API keep their own listeners, so their
   /// changes do not rebuild every screen that watches this state.
   late final WebsiteRules websiteRules = WebsiteRules(_service);
