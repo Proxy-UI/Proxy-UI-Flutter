@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import '../../../theme/app_theme.dart';
 import 'flag_atlas.dart';
 import 'galaxy_backdrop.dart';
+import 'galaxy_flows.dart';
 import 'galaxy_geometry.dart';
 import 'galaxy_model.dart';
 import 'galaxy_painter.dart';
@@ -37,10 +38,12 @@ class GalaxyCanvas extends StatefulWidget {
     this.semanticLabel,
     this.inset = EdgeInsets.zero,
     this.showUpstream = true,
+    this.routes = const [],
   });
 
   final GalaxyScene scene;
   final bool showUpstream;
+  final List<GalaxyRoute> routes;
 
   /// The part of the canvas covered by controls floating over it.
   final EdgeInsets inset;
@@ -107,7 +110,10 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
   }
 
   void _syncActivity() {
-    final enabled = _foreground && TickerMode.valuesOf(context).enabled;
+    final enabled =
+        _foreground &&
+        TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false;
     if (enabled == _enabled) return;
     _enabled = enabled;
     _planets.enabled = enabled;
@@ -138,12 +144,15 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
       if ((reach - _fittedReach).abs() > 0.5) _refit(entrance: _first);
       _wake();
     }
-    if (old.selected != widget.selected) {
-      _focusOn(widget.selected);
-    }
     if (old.inset != widget.inset) {
       _view.camera.inset = widget.inset;
       _refit(entrance: false);
+    }
+    if (old.selected != widget.selected ||
+        (old.scene.isEmpty &&
+            !widget.scene.isEmpty &&
+            widget.selected != null)) {
+      _focusOn(widget.selected);
     }
   }
 
@@ -227,6 +236,7 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
         ..overview()
         ..target = camera.home
         ..distance = camera.fitDistance * 1.4;
+      if (widget.selected != null) _focusOn(widget.selected);
     } else if (_view.selected == null) {
       camera.overview();
     }
@@ -235,20 +245,22 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
 
   void _focusOn(String? id) {
     _view.selected = id;
-    _touch();
     final camera = _view.camera;
     if (id == null) {
       camera.overview();
+      _touch();
       return;
     }
     if (id == homeId) {
       camera.focus(Vec3.zero, camera.fitDistance * 0.55);
+      _touch();
       return;
     }
     final system = _view.scene.systemOf(id);
     final at = _view.positionOf(id);
     if (at == null) return;
     camera.focus(at, system != null ? 3.6 + system.extent * 3.4 : 3.0);
+    _touch();
   }
 
   void _zoom(double factor) {
@@ -392,23 +404,40 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
                     setState(() => _view.hovered = null);
                     _wake();
                   },
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      key: const Key('galaxy-canvas'),
-                      size: Size.infinite,
-                      painter: GalaxyPainter(
-                        showUpstream: widget.showUpstream,
-                        view: _view,
-                        palette: palette,
-                        text: widget.text,
-                        labels: _labels,
-                        starfield: _stars,
-                        backdrop: _backdrop,
-                        planets: _planets,
-                        geometry: _geometry,
-                        onBackdrop: _wake,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      RepaintBoundary(
+                        child: CustomPaint(
+                          painter: GalaxySky(
+                            _view,
+                            palette,
+                            _backdrop,
+                            _stars,
+                            _wake,
+                          ),
+                        ),
                       ),
-                    ),
+                      if (widget.routes.isNotEmpty)
+                        GalaxyFlows(routes: widget.routes, view: _view),
+                      RepaintBoundary(
+                        key: const Key('galaxy-foreground'),
+                        child: CustomPaint(
+                          key: const Key('galaxy-canvas'),
+                          size: Size.infinite,
+                          painter: GalaxyPainter(
+                            showUpstream: widget.showUpstream,
+                            view: _view,
+                            palette: palette,
+                            text: widget.text,
+                            labels: _labels,
+                            hasRoutes: widget.routes.isNotEmpty,
+                            planets: _planets,
+                            geometry: _geometry,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

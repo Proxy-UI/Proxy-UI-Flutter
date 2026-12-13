@@ -130,47 +130,29 @@ Vec3 _turned(Vec3 p, double angle) {
   return Vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
 }
 
-/// The painter. Repaints whenever [view] ticks.
-class GalaxyPainter extends CustomPainter {
-  GalaxyPainter({
-    this.showUpstream = true,
-    required this.view,
-    required this.palette,
-    required this.text,
-    required this.labels,
-    required this.starfield,
-    required this.backdrop,
-    required this.planets,
-    required this.geometry,
-    required this.onBackdrop,
-  }) : super(repaint: view);
+/// Keep the sky and the bodies on either side of the route layer. A moving
+/// stream can then pass behind country flags without repainting either one.
+class GalaxySky extends CustomPainter {
+  GalaxySky(
+    this.view,
+    this.palette,
+    this.backdrop,
+    this.starfield,
+    this.onBackdrop,
+  ) : super(repaint: view);
 
-  final bool showUpstream;
   final GalaxyView view;
   final GalaxyPalette palette;
-  final GalaxyText text;
-  final LabelCache labels;
-  final Starfield starfield;
   final BackdropCache backdrop;
-  final PlanetAtlas planets;
-  final GalaxyGeometry geometry;
-
-  /// Called when the backdrop image arrives.
+  final Starfield starfield;
   final VoidCallback onBackdrop;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
+    final camera = view.camera;
     canvas.save();
     canvas.clipRect(Offset.zero & size);
-    labels.beginFrame();
-    if (view.still) {
-      view.appeared.clear();
-      view.rippled.clear();
-      view.migrations.clear();
-      view.ghosts.clear();
-    }
-    final camera = view.camera;
     final sky = backdrop.of(size, palette.scheme, palette.ratio, onBackdrop);
     if (sky == null) {
       paintGround(canvas, size, palette.scheme);
@@ -186,6 +168,49 @@ class GalaxyPainter extends CustomPainter {
       dark: palette.dark,
       still: view.still,
     );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(GalaxySky old) =>
+      old.view != view || !old.palette.same(palette);
+}
+
+/// The painter. Repaints whenever [view] ticks.
+class GalaxyPainter extends CustomPainter {
+  GalaxyPainter({
+    this.showUpstream = true,
+    this.hasRoutes = false,
+    required this.view,
+    required this.palette,
+    required this.text,
+    required this.labels,
+    required this.planets,
+    required this.geometry,
+  }) : super(repaint: view);
+
+  final bool showUpstream;
+  final bool hasRoutes;
+  final GalaxyView view;
+  final GalaxyPalette palette;
+  final GalaxyText text;
+  final LabelCache labels;
+  final PlanetAtlas planets;
+  final GalaxyGeometry geometry;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    labels.beginFrame();
+    if (view.still) {
+      view.appeared.clear();
+      view.rippled.clear();
+      view.migrations.clear();
+      view.ghosts.clear();
+    }
+    final camera = view.camera;
     final projection = camera.project(size);
     geometry.project(view.scene, projection, size, view: view);
     final frame = _Frame(this, canvas, projection, size);
@@ -218,6 +243,7 @@ class GalaxyPainter extends CustomPainter {
   @override
   bool shouldRepaint(GalaxyPainter old) =>
       old.showUpstream != showUpstream ||
+      old.hasRoutes != hasRoutes ||
       old.view != view ||
       !old.palette.same(palette) ||
       old.text != text;
@@ -603,6 +629,7 @@ class _Frame {
     double appear,
     double base,
   ) {
+    final current = painter.showUpstream && planet.node.current;
     final node = planet.node;
     final lit = _lit(planet.id, system);
     final opacity = (lit ? 1.0 : 0.28) * _fade(projected.depth) * appear;
@@ -626,7 +653,7 @@ class _Frame {
         );
       }
     }
-    if (node.current) {
+    if (current) {
       final live = view.scene.connected;
       final pulse = view.still || !live
           ? 0.5
@@ -687,28 +714,30 @@ class _Frame {
           ..color = color.withValues(alpha: 0.85 * opacity),
       );
     }
-    _focusRings(planet.id, c, radius * (node.current ? 1.75 : 1.0));
+    _focusRings(planet.id, c, radius * (current ? 1.75 : 1.0));
     hits.add(Hit(planet.id, c, math.max(radius, 5), projected.depth));
     if (view.migrations.containsKey(planet.id) || appear < 1) return;
     final emphasis = _emphasized(planet.id);
-    if (!emphasis && !node.current && radius < 3.6) return;
+    if (!emphasis && !current && radius < 3.6) return;
     if (!lit && !emphasis) return;
     final latency = node.health.isAvailable && node.latencyMs != null
         ? ' · ${node.overQuic ? 'QUIC ' : ''}${node.latencyMs}ms'
+        : emphasis && node.overQuic
+        ? ' · QUIC'
         : '';
     final address = emphasis ? node.address : node.host;
     pending.add(
       _Label(
         planet.id,
         c,
-        radius * (node.current ? 1.75 : 1) + 4,
-        emphasis ? 4 : (node.current ? 2.4 : 1 + radius / 100),
+        radius * (current ? 1.75 : 1) + 4,
+        emphasis ? 4 : (current ? 2.4 : 1 + radius / 100),
         _text(
-          'node|$address$latency|$emphasis|${node.current}',
+          'node|$address$latency|$emphasis|$current',
           () => TextSpan(
             text: '$address$latency',
             style:
-                (emphasis || node.current
+                (emphasis || current
                         ? _baseStyle().copyWith(
                             fontWeight: FontWeight.w600,
                             color: palette.ink.withValues(alpha: 0.9),
@@ -900,7 +929,9 @@ class _Frame {
       final text = label.painter;
       final offset = Offset(
         label.anchor.dx - text.width / 2,
-        label.anchor.dy + label.gap,
+        painter.hasRoutes && label.id == homeId
+            ? label.anchor.dy - label.gap - text.height
+            : label.anchor.dy + label.gap,
       );
       final rect = (offset & text.size).inflate(2);
       if (rect.right < 0 ||
@@ -914,6 +945,12 @@ class _Frame {
         continue;
       }
       placed.add(rect);
+      if (painter.hasRoutes && (emphasis || label.id == homeId)) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect.inflate(1.5), const Radius.circular(5)),
+          Paint()..color = palette.scheme.surface.withValues(alpha: .77),
+        );
+      }
       text.paint(canvas, offset);
       shown++;
     }

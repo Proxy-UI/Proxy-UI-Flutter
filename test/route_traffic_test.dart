@@ -4,9 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
+import 'package:proxy_ui/src/models/quic_support.dart';
+import 'package:proxy_ui/src/models/upstream_endpoint.dart';
 import 'package:proxy_ui/src/providers/proxy_provider.dart';
 import 'package:proxy_ui/src/screens/dashboard_page.dart';
 import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_canvas.dart';
+import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_painter.dart';
 import 'package:proxy_ui/src/screens/nodes/galaxy/route_links.dart';
 import 'package:proxy_ui/src/screens/nodes/nodes_page.dart';
 import 'package:proxy_ui/src/services/desktop_settings.dart';
@@ -14,10 +17,13 @@ import 'package:proxy_ui/src/services/website_rules.dart';
 import 'package:proxy_ui/src/theme/app_theme.dart';
 import 'package:proxy_ui/src/widgets/config_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:toastification/toastification.dart';
 
 import 'support/fake_proxy_service.dart';
 
 class _Service extends FakeProxyService {
+  _Service({super.quicSupport});
+
   static const hk = {
     'node_id': '198.51.100.25:1081',
     'host': '198.51.100.25',
@@ -33,6 +39,9 @@ class _Service extends FakeProxyService {
   int reads = 0, polls = 0;
   int hits = 20;
   bool legacy = false;
+  bool paused = false;
+  List<Map> day = [hk, sg], work = [hk];
+  Map<String, Object?>? lastEdit;
   String name = 'Day';
   Completer<Map<String, dynamic>>? stalled;
 
@@ -43,7 +52,13 @@ class _Service extends FakeProxyService {
       'connections': 2,
       if (!legacy)
         'flows': [
-          if (hits > 0) {...hk, 'routes_60s': hits, 'active_connections': 0},
+          if (hits > 0)
+            {
+              ...hk,
+              'routes_60s': hits,
+              'active_connections': 0,
+              'recent_selection': true,
+            },
           {...sg, 'routes_60s': 2, 'active_connections': 2},
         ],
     },
@@ -66,20 +81,11 @@ class _Service extends FakeProxyService {
       },
     ],
     'graphs': [
-      {
-        'id': 'day',
-        'name': name,
-        'chain': [hk, sg],
-        'connect_timeout_ms': 3000,
-      },
-      {
-        'id': 'work',
-        'name': 'Work',
-        'chain': [hk],
-        'connect_timeout_ms': 1000,
-      },
+      {'id': 'day', 'name': name, 'chain': day, 'connect_timeout_ms': 3000},
+      {'id': 'work', 'name': 'Work', 'chain': work, 'connect_timeout_ms': 1000},
     ],
     'default_graph': 'day',
+    'graphs_paused': paused,
     'status': {'running': true, 'graphs': rows, 'nodes': []},
   };
 
@@ -91,6 +97,23 @@ class _Service extends FakeProxyService {
       return {
         'Ok': {'graphs': rows},
       };
+    }
+    if (change['action'] == 'set_graphs_paused') {
+      lastEdit = change;
+      paused = change['paused'] as bool;
+    }
+    if (change['action'] == 'promote_graph_node') {
+      lastEdit = change;
+      final node = change['node'] as Map;
+      final chain = change['id'] == 'work' ? work : day;
+      chain.removeWhere(
+        (pin) =>
+            pin['host'] == node['host'] &&
+            pin['port'] == node['port'] &&
+            pin['transport'] == node['transport'],
+      );
+      chain.insert(0, node);
+      if (change['resume'] == true) paused = false;
     }
     if (change['action'] == 'set_graph') {
       name = (change['graph'] as Map)['name'] as String;
@@ -109,6 +132,9 @@ Future<ProxyState> _show(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  tester.platformDispatcher.accessibilityFeaturesTestValue =
+      const FakeAccessibilityFeatures(disableAnimations: true);
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
   final catalogue = sampleCatalogue();
   SharedPreferences.setMockInitialValues(
     samplePreferences(catalogue, current: catalogue.nodes[1].addr),
@@ -123,17 +149,19 @@ Future<ProxyState> _show(
   });
   addTearDown(state.dispose);
   await tester.pumpWidget(
-    MultiProvider(
-      providers: [
-        ChangeNotifierProvider.value(value: state),
-        ChangeNotifierProvider(create: (_) => DesktopSettings()),
-      ],
-      child: MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        theme: buildAppTheme(Colors.indigo, Brightness.dark),
-        home: Scaffold(body: screen),
+    ToastificationWrapper(
+      child: MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: state),
+          ChangeNotifierProvider(create: (_) => DesktopSettings()),
+        ],
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: buildAppTheme(Colors.indigo, Brightness.dark),
+          home: Scaffold(body: screen),
+        ),
       ),
     ),
   );
@@ -146,13 +174,28 @@ void main() {
     'the dashboard shares one sampler and redraws only changed flows',
     (tester) async {
       final service = _Service();
+      String? opened;
       final state = await _show(
         tester,
         service,
-        DashboardPage(onOpenNodes: (_) {}),
+        DashboardPage(onOpenNodes: (location) => opened = location?.id),
         const Size(1320, 860),
       );
       expect(service.reads, 1);
+      await tester.tap(find.byKey(const Key('current-route')));
+      await tester.pumpAndSettle();
+      expect(
+        opened,
+        state.nodes
+            .firstWhere((n) => n.nodeId == _Service.sg['node_id'])
+            .storageKey,
+        reason: 'An open stream wins over a larger closed count.',
+      );
+      final exit = opened;
+      opened = null;
+      await tester.tap(find.byKey(const Key('connection-location')));
+      await tester.pumpAndSettle();
+      expect(opened, exit);
       expect(find.byKey(const Key('route-hub-day')), findsOneWidget);
       expect(find.byKey(const Key('route-hub-work')), findsOneWidget);
       expect(find.text('Singapore'), findsOneWidget);
@@ -165,6 +208,11 @@ void main() {
       expect(links, hasLength(5));
       expect(links[1].weight, greaterThan(links[2].weight));
       expect(links[1].active, isFalse);
+      expect(
+        links[1].flowing,
+        isTrue,
+        reason: 'A short request closed before the last poll.',
+      );
       expect(links[2].active, isTrue);
       expect(links.last.weight, 0);
       expect(
@@ -184,7 +232,23 @@ void main() {
       expect(tester.binding.transientCallbackCount, 0);
       expect(tester.binding.hasScheduledFrame, isFalse);
 
+      expect(find.byKey(const Key('route-motion')), findsNothing);
+      tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      await tester.pump();
+      await tester.pump();
+      final trail =
+          tester
+                  .widget<CustomPaint>(find.byKey(const Key('route-motion')))
+                  .painter!
+              as RouteTrails;
+      final start = trail.phase.value;
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(trail.phase.value, start);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(trail.phase.value, greaterThan(start));
+      expect(traffic.value, same(original));
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      final stopped = trail.phase.value;
       addTearDown(
         () => tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.resumed,
@@ -193,6 +257,9 @@ void main() {
       service.hits = 0;
       await tester.pump(const Duration(seconds: 8));
       expect(service.polls - before, 5);
+      expect(trail.phase.value, stopped);
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('route-pin-day-0')), findsNothing);
@@ -204,6 +271,18 @@ void main() {
         tester.widget<GalaxyCanvas>(find.byType(GalaxyCanvas)).showUpstream,
         isFalse,
       );
+      final map = tester.widget<GalaxyCanvas>(find.byType(GalaxyCanvas));
+      expect(map.routes.where((r) => r.active), hasLength(2));
+      expect(map.routes.where((r) => r.guide), hasLength(1));
+      expect(find.byKey(const Key('galaxy-chain')), findsOneWidget);
+      final inMap = service.polls;
+      service.hits = 3;
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(service.polls, inMap + 1);
+      final updated = tester.widget<GalaxyCanvas>(find.byType(GalaxyCanvas));
+      expect(updated.scene, same(map.scene));
+      expect(updated.routes.where((r) => r.guide), isEmpty);
       await tester.pumpWidget(const SizedBox());
       final done = service.polls;
       await tester.pump(const Duration(seconds: 3));
@@ -231,6 +310,133 @@ void main() {
       await tester.tap(find.byIcon(Icons.blur_circular));
       await tester.pumpAndSettle();
       expect(find.byType(GalaxyCanvas), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'a focused planet switches only after success and can lead a saved graph',
+    (tester) async {
+      final service = _Service();
+      final id = sampleCatalogue().nodes
+          .firstWhere((n) => n.nodeId == _Service.sg['node_id'])
+          .storageKey;
+      final state = await _show(
+        tester,
+        service,
+        NodesPage(initialSelection: id),
+        const Size(1240, 820),
+      );
+      final view =
+          (tester
+                      .widget<CustomPaint>(
+                        find.byKey(const Key('galaxy-canvas')),
+                      )
+                      .painter
+                  as GalaxyPainter)
+              .view;
+      final planet = view.hits.singleWhere((hit) => hit.id == id);
+      expect(planet.center.dx, closeTo((1240 - 408) / 2, 1));
+      expect(planet.center.dy, lessThan(700));
+      expect(find.text('Use this node'), findsOneWidget);
+      service.switchResult = -1;
+      await tester.tap(find.byKey(const Key('node-connect')));
+      await tester.pumpAndSettle();
+      expect(service.lastEdit, isNull);
+      expect(state.websiteRules.graphsPaused, isFalse);
+      service.switchResult = 0;
+      await tester.tap(find.byKey(const Key('node-connect')));
+      await tester.pumpAndSettle();
+      expect(service.calls.last, 'switch 198.51.100.31:1081');
+      expect(state.websiteRules.graphsPaused, isTrue);
+      expect(state.websiteRules.defaultId, 'day');
+      expect(
+        tester.widget<GalaxyCanvas>(find.byType(GalaxyCanvas)).showUpstream,
+        isTrue,
+      );
+      await tester.tap(find.byKey(const Key('promote-route-node')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('promote-day')));
+      await tester.pumpAndSettle();
+      expect(service.lastEdit, {
+        'action': 'promote_graph_node',
+        'id': 'day',
+        'node': _Service.sg,
+        'resume': true,
+      });
+      expect(state.websiteRules.graphsPaused, isFalse);
+      expect(state.websiteRules.graph('day')!.chain.map((p) => p.toPin()), [
+        _Service.sg,
+        _Service.hk,
+      ]);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('galaxy-pin-day-1')));
+      await tester.pumpAndSettle();
+      expect(
+        view.selected,
+        state.nodes
+            .firstWhere((n) => n.nodeId == _Service.hk['node_id'])
+            .storageKey,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'a pinned QUIC port stays local to the inspected planet and its actions',
+    (tester) async {
+      final quic = {..._Service.hk, 'port': 10811, 'transport': 'quic'};
+      final service = _Service(
+        quicSupport: const {'198.51.100.25:1081': QuicSupport.at(10811)},
+      )..day = [quic, _Service.sg];
+      final state = await _show(
+        tester,
+        service,
+        const NodesPage(expandGalaxy: true),
+        const Size(390, 820),
+      );
+      final node = state.nodes.firstWhere((n) => n.nodeId == quic['node_id']);
+      String address() => tester
+          .widget<GalaxyCanvas>(find.byType(GalaxyCanvas))
+          .scene
+          .planetOf(node.storageKey)!
+          .planet
+          .node
+          .address;
+      expect(address(), node.addr);
+      await tester.tap(find.byKey(const Key('galaxy-pin-day-0')));
+      await tester.pumpAndSettle();
+      expect(state.preferredCarrier, UpstreamTransport.tcp);
+      expect(address(), '198.51.100.25:10811');
+      final promote = find.byKey(const Key('promote-route-node'));
+      await tester.ensureVisible(promote);
+      await tester.tap(promote);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('promote-work')));
+      await tester.pumpAndSettle();
+      expect(service.lastEdit?['node'], quic);
+      expect(service.lastEdit?['id'], 'work');
+      expect(state.websiteRules.graph('work')!.chain.map((p) => p.toPin()), [
+        quic,
+        _Service.hk,
+      ]);
+      final connect = find.byKey(const Key('node-connect'));
+      await tester.ensureVisible(connect);
+      await tester.tap(connect);
+      await tester.pumpAndSettle();
+      expect(service.calls, contains('switch quic://198.51.100.25:10811'));
+      expect(state.websiteRules.graphsPaused, isTrue);
+      final tcp = find.byKey(const Key('carrier-tcp'));
+      await tester.ensureVisible(tcp);
+      await tester.tap(tcp);
+      await tester.pumpAndSettle();
+      expect(address(), node.addr);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      tester.widget<GalaxyCanvas>(find.byType(GalaxyCanvas)).onSelect(null);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('galaxy-pin-work-0')), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );

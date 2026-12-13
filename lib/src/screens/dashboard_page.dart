@@ -8,15 +8,17 @@ import '../models/node_health.dart';
 import '../models/proxy_config.dart';
 import '../models/route_traffic.dart';
 import '../models/upstream_endpoint.dart';
+import '../models/website_rule.dart';
 import '../providers/proxy_provider.dart';
 import '../services/build_capabilities.dart';
 import '../theme/app_theme.dart';
 import '../widgets/lan_proxy_link.dart';
 import '../widgets/node_badges.dart';
 import 'nodes/control_server_dialog.dart';
-import 'nodes/galaxy/galaxy_canvas.dart';
+import 'nodes/galaxy/routed_galaxy.dart';
 import 'nodes/galaxy/galaxy_model.dart';
 import 'nodes/galaxy/route_galaxy.dart';
+import 'routing/graph_actions.dart';
 import 'routing/pin_info.dart';
 import 'routing/route_details.dart';
 import 'routing/traffic_builder.dart';
@@ -34,10 +36,15 @@ import 'proxy_controls.dart';
 /// small for the galaxy to read, the panel fills one screen and the galaxy is
 /// a button away. Clicking a country or a node opens it on the node map.
 class DashboardPage extends StatelessWidget {
-  const DashboardPage({super.key, required this.onOpenNodes});
+  const DashboardPage({
+    super.key,
+    required this.onOpenNodes,
+    this.onExpandGalaxy,
+  });
 
   /// Open the node map, selecting [selection] when given.
-  final void Function(String? selection) onOpenNodes;
+  final ValueChanged<GalaxyLocation?> onOpenNodes;
+  final VoidCallback? onExpandGalaxy;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +58,7 @@ class DashboardPage extends StatelessWidget {
             state: state,
             nodes: nodes,
             onOpenNodes: onOpenNodes,
+            onExpandGalaxy: onExpandGalaxy,
           );
         }
         final panel = _ControlPanel(
@@ -111,11 +119,13 @@ class _GalaxyDashboard extends StatefulWidget {
     required this.state,
     required this.nodes,
     required this.onOpenNodes,
+    required this.onExpandGalaxy,
   });
 
   final ProxyState state;
   final List<GalaxyNode> nodes;
-  final void Function(String? selection) onOpenNodes;
+  final ValueChanged<GalaxyLocation?> onOpenNodes;
+  final VoidCallback? onExpandGalaxy;
 
   @override
   State<_GalaxyDashboard> createState() => _GalaxyDashboardState();
@@ -125,7 +135,8 @@ class _GalaxyDashboardState extends State<_GalaxyDashboard> {
   static const double _panelWidth = 360;
   List<GalaxyNode>? _nodes;
   GalaxyScene _scene = GalaxyScene.empty;
-  bool _overview = false;
+  bool? _overview;
+  String? _graphId;
 
   void _syncScene() {
     final previous = _nodes;
@@ -142,6 +153,7 @@ class _GalaxyDashboardState extends State<_GalaxyDashboard> {
               a.latencyMs == b.latencyMs &&
               a.quic == b.quic &&
               a.carrier == b.carrier &&
+              a.alternate?.port == b.alternate?.port &&
               identical(a.node, b.node);
         })) {
       return;
@@ -168,13 +180,16 @@ class _GalaxyDashboardState extends State<_GalaxyDashboard> {
                 listenable: state.websiteRules,
                 builder: (context, _) {
                   final hasRoutes = state.websiteRules.traffic.value.hasRoutes;
+                  final overview = _overview ?? state.websiteRules.graphsPaused;
                   final openMap = IconButton(
                     key: const Key('open-node-map'),
                     tooltip: context.l10n.openNodeMap,
-                    onPressed: () => onOpenNodes(null),
+                    onPressed: overview && widget.onExpandGalaxy != null
+                        ? widget.onExpandGalaxy
+                        : () => onOpenNodes(null),
                     icon: const Icon(Icons.open_in_full),
                   );
-                  if (hasRoutes && !_overview) {
+                  if (hasRoutes && !overview) {
                     return TrafficBuilder(
                       store: state.websiteRules,
                       builder: (context, traffic) => RouteGalaxy(
@@ -202,15 +217,17 @@ class _GalaxyDashboardState extends State<_GalaxyDashboard> {
                   return Stack(
                     children: [
                       Positioned.fill(
-                        child: GalaxyCanvas(
+                        child: RoutedGalaxy(
+                          state: state,
                           scene: scene,
-                          showUpstream: state.websiteRules.defaultId == null,
                           text: galaxyTextFor(context),
                           selected: null,
+                          graphId: _graphId,
+                          onGraph: (id) => setState(() => _graphId = id),
+                          onLocate: onOpenNodes,
                           onSelect: (id) {
-                            if (id != null) onOpenNodes(id);
+                            if (id != null) onOpenNodes(GalaxyLocation(id));
                           },
-                          semanticLabel: context.l10n.galaxySemantics,
                           // Framed in the part the panel leaves uncovered.
                           inset: const EdgeInsets.only(
                             left: _panelWidth + 24,
@@ -317,8 +334,38 @@ class _ControlPanel extends StatelessWidget {
 
   final ProxyState state;
   final List<GalaxyNode> nodes;
-  final void Function(String? selection) onOpenNodes;
+  final ValueChanged<GalaxyLocation?> onOpenNodes;
   final bool floating;
+
+  // The status names the default graph or the ordinary upstream. The
+  // separate traffic row can point at a busier, site-specific graph.
+  void _openConnection(BuildContext context) {
+    final traffic = state.websiteRules.traffic.value;
+    final graph = traffic.primary;
+    if (!traffic.paused && graph != null) {
+      final pin =
+          traffic.leadingExit(within: graph)?.pin ?? graph.graph.chain.first;
+      final node = pinNode(state, pin);
+      if (node == null) {
+        showRouteDetails(context, state, graphId: graph.graph.id);
+        return;
+      }
+      onOpenNodes(
+        GalaxyLocation(node.storageKey, pin: pin, graphId: graph.graph.id),
+      );
+      return;
+    }
+    final node = nodes.where((node) => node.current).firstOrNull;
+    final endpoint = state.configuredEndpoint;
+    onOpenNodes(
+      GalaxyLocation(
+        node?.id ?? homeId,
+        pin: node == null || endpoint == null
+            ? null
+            : NodeTarget(node.node.nodeId, endpoint),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -327,12 +374,16 @@ class _ControlPanel extends StatelessWidget {
       TrafficBuilder(
         store: state.websiteRules,
         builder: (context, traffic) =>
-            traffic.primary != null || traffic.hasTraffic
-            ? _RouteRow(state: state, traffic: traffic)
+            !traffic.paused && (traffic.primary != null || traffic.hasTraffic)
+            ? _RouteRow(
+                state: state,
+                traffic: traffic,
+                onOpenNodes: onOpenNodes,
+              )
             : _CurrentNodeRow(
                 state: state,
                 nodes: nodes,
-                onOpenNodes: onOpenNodes,
+                onOpen: () => _openConnection(context),
               ),
       ),
       const Divider(height: 1, indent: 20, endIndent: 20),
@@ -353,7 +404,11 @@ class _ControlPanel extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _PowerSection(state: state, horizontal: true),
+            _PowerSection(
+              state: state,
+              onOpen: () => _openConnection(context),
+              horizontal: true,
+            ),
             ...rows,
             const SizedBox(height: 6),
           ],
@@ -368,7 +423,11 @@ class _ControlPanel extends StatelessWidget {
           child: Center(
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: _PowerSection(state: state, horizontal: false),
+              child: _PowerSection(
+                state: state,
+                onOpen: () => _openConnection(context),
+                horizontal: false,
+              ),
             ),
           ),
         ),
@@ -392,7 +451,13 @@ class _ControlPanel extends StatelessWidget {
 
 /// The power control and what the connection is.
 class _PowerSection extends StatelessWidget {
-  const _PowerSection({required this.state, required this.horizontal});
+  const _PowerSection({
+    required this.state,
+    required this.horizontal,
+    required this.onOpen,
+  });
+
+  final VoidCallback onOpen;
 
   final ProxyState state;
 
@@ -411,49 +476,57 @@ class _PowerSection extends StatelessWidget {
     final align = horizontal
         ? CrossAxisAlignment.start
         : CrossAxisAlignment.center;
-    final status = Column(
-      crossAxisAlignment: align,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          busy
-              ? context.l10n.working
-              : running
-              ? context.l10n.connected
-              : context.l10n.disconnected,
-          style: theme.textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w600,
-            color: running ? scheme.primary : scheme.onSurface,
-          ),
-        ),
-        const SizedBox(height: 2),
-        ListenableBuilder(
-          listenable: state.websiteRules,
-          builder: (context, _) {
-            final store = state.websiteRules;
-            final graph = store.graph(store.defaultId);
-            return Text(
-              graph == null
-                  ? endpoint
-                  : context.l10n.routeDefaultName(graph.name),
+    final status = Tooltip(
+      message: context.l10n.routeLocate,
+      child: InkWell(
+        key: const Key('connection-location'),
+        onTap: onOpen,
+        borderRadius: BorderRadius.circular(12),
+        child: Column(
+          crossAxisAlignment: align,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              busy
+                  ? context.l10n.working
+                  : running
+                  ? context.l10n.connected
+                  : context.l10n.disconnected,
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: running ? scheme.primary : scheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 2),
+            ListenableBuilder(
+              listenable: state.websiteRules,
+              builder: (context, _) {
+                final store = state.websiteRules;
+                final graph = store.graph(store.defaultId);
+                return Text(
+                  graph == null || store.graphsPaused
+                      ? endpoint
+                      : context.l10n.routeDefaultName(graph.name),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                );
+              },
+            ),
+            Text(
+              connectionModeLabel(context, state),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodyMedium?.copyWith(
+              style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant,
-                fontFeatures: const [FontFeature.tabularFigures()],
               ),
-            );
-          },
+            ),
+          ],
         ),
-        Text(
-          connectionModeLabel(context, state),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-      ],
+      ),
     );
     if (horizontal) {
       return Padding(
@@ -697,44 +770,49 @@ class _PanelRow extends StatelessWidget {
 /// The node traffic goes through, with how it last answered over the
 /// carrier in use; opens it on the node map.
 class _RouteRow extends StatelessWidget {
-  const _RouteRow({required this.state, required this.traffic});
+  const _RouteRow({
+    required this.state,
+    required this.traffic,
+    required this.onOpenNodes,
+  });
+  final ValueChanged<GalaxyLocation?> onOpenNodes;
   final ProxyState state;
   final RouteTraffic traffic;
 
   @override
   Widget build(BuildContext context) {
-    final entries = [
-      for (final graph in traffic.graphs)
-        for (final pin in graph.graph.chain)
-          if (graph.at(pin) != noRoutes)
-            (graph: graph, pin: pin, counts: graph.at(pin)),
-    ];
     final s = context.l10n;
     final theme = Theme.of(context);
-    final first = entries.isEmpty
-        ? null
-        : entries.reduce(
-            (a, b) =>
-                a.counts.routes > b.counts.routes ||
-                    (a.counts.routes == b.counts.routes &&
-                        a.counts.open >= b.counts.open)
-                ? a
-                : b,
-          );
-    final code = first == null
-        ? ''
-        : pinCountry(state, pinNode(state, first.pin), first.pin);
+    final first = traffic.leadingExit();
+    final primary = traffic.primary;
+    final pin = first?.pin ?? primary?.graph.chain.firstOrNull;
+    final node = pin == null ? null : pinNode(state, pin);
+    final code = pin == null ? '' : pinCountry(state, node, pin);
     final place = pinPlace(context, code);
-    final destinations = entries.map((entry) => entry.pin.key).toSet().length;
+    final destinations = traffic.exits
+        .map((entry) => entry.pin.key)
+        .toSet()
+        .length;
     return _PanelRow(
       key: const Key('current-route'),
-      onTap: () =>
-          showRouteDetails(context, state, graphId: first?.graph.graph.id),
+      onTap: node != null
+          ? () => onOpenNodes(
+              GalaxyLocation(
+                node.storageKey,
+                graphId: (first?.graph ?? primary)?.graph.id,
+                pin: pin,
+              ),
+            )
+          : () => showRouteDetails(
+              context,
+              state,
+              graphId: (first?.graph ?? primary)?.graph.id,
+            ),
       leading: first == null
           ? Icon(Icons.account_tree_outlined, color: theme.colorScheme.primary)
           : CountryFlagBadge(code: code, size: 30),
       title: first == null
-          ? s.routeLiveMap
+          ? primary?.graph.name ?? s.routeLiveMap
           : destinations == 1
           ? '$place · ${first.graph.graph.name}'
           : s.routeMoreNodes(place, destinations),
@@ -750,12 +828,12 @@ class _CurrentNodeRow extends StatelessWidget {
   const _CurrentNodeRow({
     required this.state,
     required this.nodes,
-    required this.onOpenNodes,
+    required this.onOpen,
   });
 
   final ProxyState state;
   final List<GalaxyNode> nodes;
-  final void Function(String? selection) onOpenNodes;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -764,13 +842,15 @@ class _CurrentNodeRow extends StatelessWidget {
     final carrier = state.currentCarrier ?? UpstreamTransport.tcp;
     return _PanelRow(
       key: const Key('current-node'),
-      onTap: () => onOpenNodes(current?.id),
+      onTap: onOpen,
       leading: CountryFlagBadge(code: current?.country ?? '', size: 30),
       title: current == null
           ? context.l10n.currentNodeTitle
           : placeName(context, current.country),
       // The status above and the chip beside already name the carrier.
-      detail: current == null
+      detail: state.websiteRules.graphsPaused
+          ? context.l10n.routeSingleMode
+          : current == null
           ? context.l10n.noCurrentNode
           : UpstreamEndpoint.tryFromHost(
                   state.config.serverHost,
@@ -778,7 +858,9 @@ class _CurrentNodeRow extends StatelessWidget {
                 )?.address ??
                 current.address,
       trailing: [
-        if (current != null)
+        if (state.websiteRules.graphsPaused)
+          ResumeGraphs(state.websiteRules, compact: true)
+        else if (current != null)
           HealthChip(
             health: state.healthOf(current.node, carrier),
             latencyMs: state.latencyOf(current.node, carrier),

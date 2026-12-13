@@ -86,6 +86,7 @@ class GalaxyNode {
     this.latencyMs,
     this.quic = false,
     this.carrier = UpstreamTransport.tcp,
+    this.alternate,
   });
 
   final NodeInfo node;
@@ -104,8 +105,11 @@ class GalaxyNode {
   /// a server by; the raw address when it does not parse.
   String get host => node.endpoint?.host ?? node.addr;
 
-  /// `host:port` of the catalogue address, without its carrier.
-  String get address => node.endpoint?.address ?? node.addr;
+  /// The advertised QUIC endpoint when a TCP entry is viewed over QUIC.
+  final UpstreamEndpoint? alternate;
+
+  /// The port, health and actions always describe the same carrier.
+  String get address => (alternate ?? node.endpoint)?.address ?? node.addr;
 
   /// [address], naming QUIC when the node serves it.
   String get label => quic ? '$address · QUIC' : address;

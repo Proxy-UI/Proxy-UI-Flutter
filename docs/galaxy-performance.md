@@ -1,8 +1,8 @@
 # Galaxy resource verification
 
 The mobile dashboard only computes node summaries. Galaxy canvases are mounted
-when their page is visible; the desktop dashboard retains its map. The canvas
-stops scheduling frames when the camera and transitions settle. Interaction follows
+when their page is visible. The desktop dashboard retains its map. The camera
+stops scheduling frames when transitions settle. Interaction follows
 screen vsync for a finite six-second ambient interval; camera integration clamps
 long pauses without stretching the interaction. Reduced motion skips decorative
 transitions. The Ticker is stopped entirely at rest, on backgrounding and disposal.
@@ -47,19 +47,43 @@ own repaint boundary and releases the rendered backdrop when hidden. Flow
 lines use a separate painter. Flags, labels and hit targets are regular
 accessible widgets. A viewport shows at most seven endpoint rows. More pins
 and graphs are paged, and the graph filter can jump directly to a named graph.
+The 3D catalogue draws up to 24 paths, reserving room for every member of the
+chosen graph. Both views distinguish open streams, recently selected exits,
+older successful selections and configured alternatives.
+
+One periodic timer per visible map drives the trail painter at about 30 Hz.
+It stops when the view is covered, inactive or disposed, when there are no
+visible moving paths and when the user requests reduced motion. A separate
+repaint boundary keeps the settled camera, background, labels and planets out
+of trail updates. The two layers share each camera projection. Cubic curves
+are evaluated directly for each pulse. The 3D sky only follows camera or scene
+changes, even if a long connection keeps the trail moving.
 
 Visible consumers share one one-second sample from the native worker.
 A lightweight `site_rules` request with `action: traffic` reads only activity
 for graphs with open or recent selections. The UI compares graph ID, node ID,
-host, port, carrier and counts before notifying the flow views. Equal samples
-do not rebuild the map or schedule a frame. No per-packet event crosses FFI.
+host, port, carrier, counts and recent activity before notifying the flow views.
+Equal samples cause no rebuilds. No per-packet event crosses FFI.
 The sampler stops when the listener stops or the last foreground consumer
 leaves. Late results from a previous edit or listener are ignored. A 0.7.x
 library can show configured pins without advertising observed selections.
 
 `test/route_traffic_test.dart` covers shared polling, idle frames, backgrounding,
 late reads, the full 64 × 8 profile on a narrow screen, a stale pin, navigation
-and preserving a draft server address while editing a graph.
+preserving a draft server address while editing a graph, exact QUIC pins,
+single-node mode and promotion.
+
+### macOS profile sample for 2.3.0
+
+In a local Flutter profile build on Metal at 2320 × 1496 physical pixels, a
+synthetic catalogue exercised 64 graphs sharing eight endpoints, with 512
+changing pin counts. Once the camera settled, the diagram drew 279 frames in
+9 seconds and the 3D view drew 309 in 10 seconds. The respective p95 build
+times were 0.52 and 0.82 ms, with p95 raster times of 4.97 and 9.02 ms.
+Neither sample advanced the camera or notified the proxy provider. Both
+idle views drew zero frames during three-second checks. The inactive view
+also made zero polls. These figures describe this local sample, including
+updates at 1 Hz. They do not measure network throughput or other devices.
 
 ## Repeatable checks
 

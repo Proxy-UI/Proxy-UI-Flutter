@@ -15,6 +15,7 @@ import 'dashboard_page.dart';
 import 'log_page.dart';
 import 'launcher_page.dart';
 import 'nodes/nodes_page.dart';
+import 'routing/pin_info.dart';
 import 'store_demo_screen.dart';
 import 'store_privacy_screen.dart';
 import 'subscription_page.dart';
@@ -34,7 +35,8 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   _Destination _current = _Destination.proxy;
-  String? _nodesSelection;
+  GalaxyLocation? _nodesSelection;
+  bool _expandGalaxy = false;
 
   /// Below this width the rail gives way to a bottom navigation bar.
   static const double _compactWidth = 640;
@@ -48,10 +50,15 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!BuildCapabilities.usesPacketTunnel) _Destination.subscription,
   ];
 
-  void _go(_Destination destination, {String? selection}) {
+  void _go(
+    _Destination destination, {
+    GalaxyLocation? selection,
+    bool galaxy = false,
+  }) {
     setState(() {
       _current = destination;
       _nodesSelection = selection;
+      _expandGalaxy = galaxy;
     });
   }
 
@@ -93,8 +100,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _page() => switch (_current) {
     _Destination.proxy => DashboardPage(
       onOpenNodes: (selection) => _go(_Destination.nodes, selection: selection),
+      onExpandGalaxy: () => _go(_Destination.nodes, galaxy: true),
     ),
-    _Destination.nodes => NodesPage(initialSelection: _nodesSelection),
+    _Destination.nodes => NodesPage(
+      initialLocation: _nodesSelection,
+      expandGalaxy: _expandGalaxy,
+    ),
     _Destination.logs => const LogPage(),
     _Destination.launchers => LauncherPage(
       defaultPort: context.select<ProxyState, int>(

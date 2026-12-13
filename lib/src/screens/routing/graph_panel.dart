@@ -8,6 +8,7 @@ import '../../models/route_traffic.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
 import 'common.dart';
+import 'graph_actions.dart';
 import 'graph_editor.dart';
 import 'route_details.dart';
 
@@ -23,7 +24,7 @@ class GraphPanel extends StatelessWidget {
   final ValueChanged<String> onSelected;
 
   Future<void> _edit(BuildContext context, [RouteGraph? graph]) async {
-    final id = await showGraphEditor(context, state, graph);
+    final id = await showGraphEditor(context, state, graph: graph);
     if (context.mounted && id != null) onSelected(id);
   }
 
@@ -41,7 +42,9 @@ class GraphPanel extends StatelessWidget {
         SectionHeading(
           s.routeGraphs,
           large: true,
-          subtitle: defaultGraph == null
+          subtitle: store.graphsPaused
+              ? s.routeSingleMode
+              : defaultGraph == null
               ? s.routeNormal
               : s.routeCatchAll(defaultGraph.name),
           trailing: FilledButton.icon(
@@ -53,6 +56,8 @@ class GraphPanel extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
+        if (store.graphsPaused)
+          Align(alignment: Alignment.centerLeft, child: ResumeGraphs(store)),
         if (graph == null)
           RouteSurface(
             child: Row(

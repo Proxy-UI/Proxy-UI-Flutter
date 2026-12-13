@@ -115,6 +115,7 @@ class _PreviewResult extends StatelessWidget {
       GraphTarget(:final id) => state.websiteRules.graph(id)?.name ?? id,
       DirectTarget() => s.websiteDirect,
       NodeTarget() => s.websiteNode,
+      null when value.useUpstream => s.routeSingleMode,
       null => value.protected ? s.routeProtected : s.routeNormal,
     };
     final host = value.host.contains(':') ? '[${value.host}]' : value.host;

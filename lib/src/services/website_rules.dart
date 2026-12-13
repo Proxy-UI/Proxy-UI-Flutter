@@ -36,6 +36,8 @@ class WebsiteRules extends ChangeNotifier {
   RouteStatus _status = const RouteStatus();
   ProbePolicy _policy = const ProbePolicy();
   String? _defaultId;
+  bool _graphsPaused = false;
+  bool _supportsGraphActions = false;
   bool _supportsRouting = false;
   bool _loaded = false;
   bool _busy = false;
@@ -46,7 +48,7 @@ class WebsiteRules extends ChangeNotifier {
 
   final _traffic = ValueNotifier<RouteTraffic>(const RouteTraffic());
   ValueListenable<RouteTraffic> get traffic => _traffic;
-  Map<FlowKey, RouteCounts>? _flows;
+  Map<FlowKey, FlowSample>? _flows;
   bool? _canSample;
   bool _running = false;
   int _views = 0;
@@ -79,9 +81,11 @@ class WebsiteRules extends ChangeNotifier {
   }
 
   void _syncTimer({bool sampled = false}) {
+    final snapshot = _traffic.value;
     if (!_running ||
         _views == 0 ||
-        !_traffic.value.hasRoutes ||
+        !snapshot.hasRoutes ||
+        (snapshot.paused && snapshot.available && !snapshot.hasTraffic) ||
         _canSample != true) {
       _timer?.cancel();
       _timer = null;
@@ -96,7 +100,7 @@ class WebsiteRules extends ChangeNotifier {
     if (_sampling || _refreshing || _busy || _disposed) return;
     _sampling = true;
     final revision = _revision;
-    Map<FlowKey, RouteCounts>? next;
+    Map<FlowKey, FlowSample>? next;
     try {
       final result = await _service.websiteRules({'action': 'traffic'});
       if (result['Ok'] case {'graphs': final List rows}) {
@@ -116,10 +120,8 @@ class WebsiteRules extends ChangeNotifier {
     _flows = next;
     _publishTraffic();
     // The last stream can outlive removal of the graph's website rule.
-    if (!_traffic.value.hasRoutes) {
-      _syncTimer();
-      _notify();
-    }
+    _syncTimer(sampled: true);
+    if (!_traffic.value.hasRoutes) _notify();
   }
 
   void _publishTraffic() {
@@ -129,6 +131,7 @@ class WebsiteRules extends ChangeNotifier {
       _rules,
       _flows,
       running: _running,
+      paused: _graphsPaused,
     );
   }
 
@@ -137,6 +140,8 @@ class WebsiteRules extends ChangeNotifier {
   RouteStatus get status => _status;
   ProbePolicy get policy => _policy;
   String? get defaultId => _defaultId;
+  bool get graphsPaused => _graphsPaused;
+  bool get supportsGraphActions => _supportsGraphActions;
   bool get supportsRouting => _supportsRouting;
   bool get isLoaded => _loaded;
   bool get isBusy => _busy;
@@ -204,6 +209,22 @@ class WebsiteRules extends ChangeNotifier {
   Future<WebsiteRuleError?> setDefault(String? id) =>
       _apply({'action': 'set_default', 'graph_id': id});
 
+  Future<WebsiteRuleError?> setGraphsPaused(bool paused) =>
+      _apply({'action': 'set_graphs_paused', 'paused': paused});
+
+  /// Promote against the latest native snapshot, including intervening
+  /// controller edits. A full graph can still reorder an existing pin.
+  Future<WebsiteRuleError?> promote(
+    String id,
+    NodeTarget node, {
+    required bool resume,
+  }) => _apply({
+    'action': 'promote_graph_node',
+    'id': id,
+    'node': node.toPin(),
+    'resume': resume,
+  });
+
   Future<WebsiteRuleError?> setScheduler(ProbePolicy value) =>
       _apply({'action': 'set_scheduler', 'policy': value.toJson()});
 
@@ -244,6 +265,7 @@ class WebsiteRules extends ChangeNotifier {
     if (json['status'] case final Map data) {
       _status = RouteStatus.fromJson(data, json['events'] as List? ?? const []);
       _supportsRouting = true;
+      _supportsGraphActions = json.containsKey('graphs_paused');
       final rows = data['graphs'] as List;
       if (rows.isNotEmpty) {
         _canSample = (rows.first as Map).containsKey('flows');
@@ -254,6 +276,7 @@ class WebsiteRules extends ChangeNotifier {
     _graphs = graphs;
     _policy = policy;
     _defaultId = defaultId;
+    _graphsPaused = json['graphs_paused'] == true;
     _loaded = true;
     _loadError = null;
     _revision++;
