@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxy_ui/src/models/node_health.dart';
@@ -101,6 +102,49 @@ void main() {
     },
     variant: supportedPlatforms,
   );
+
+  testWidgets('hover changes perspective, settles, and honors reduced motion', (
+    tester,
+  ) async {
+    await tester.pumpWidget(app(scene()));
+    await settleGalaxy(tester);
+    final view = viewOf(tester);
+    final camera = view.camera;
+    final sky = find.byKey(const Key('galaxy-canvas'));
+    final size = tester.getSize(sky);
+    final before = camera.project(size);
+    final delta = before.forward * (camera.distance * .3);
+    final near = camera.target - delta;
+    final far = camera.target + delta;
+    final cursor = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await cursor.addPointer(location: const Offset(-1, -1));
+    final edge = tester.getTopRight(sky) + const Offset(-5, 5);
+    await cursor.moveTo(edge);
+    await frames(tester, 60);
+    final after = camera.project(size);
+    final foreground = (after.at(near)!.point - before.at(near)!.point).dx;
+    final background = (after.at(far)!.point - before.at(far)!.point).dx;
+    expect(foreground * background, lessThan(0));
+    expect(foreground.abs(), greaterThan(background.abs()));
+    expect(camera.settled, isTrue);
+    expect(tester.binding.transientCallbackCount, 0);
+    await cursor.moveTo(const Offset(-1, -1));
+    await frames(tester, 60);
+    expect(camera.heading, camera.yaw);
+    expect(camera.elevation, camera.tilt);
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpAndSettle();
+    await cursor.moveTo(edge);
+    await frames(tester, 10);
+    expect(camera.heading, camera.yaw);
+    expect(camera.elevation, camera.tilt);
+    expect(find.byKey(const Key('route-motion')), findsNothing);
+    await cursor.removePointer();
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('interaction follows each display frame then returns to rest', (
     tester,

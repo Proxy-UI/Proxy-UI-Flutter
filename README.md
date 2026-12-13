@@ -72,18 +72,29 @@ You can make a graph the default for unmatched sites. A domain or `*.example.org
 When setup fails, the next eligible node takes over. If all nodes fail the connection stops.
 Existing streams and application data are never replayed. Clear the default to restore the usual upstream and automatic routing policy.
 
-**Route flow** shows this device, the named graphs and
-the exits they used. The desktop dashboard and the node map share one sample per
-second while visible. Wider lines and larger planets mean more successful TCP stream
-selections in the last 60 seconds. A ring marks an open stream, including one that
-started earlier. Dotted paths show the configured alternatives. With 2.3.0
-and native 0.9.0, moving trails show open streams and short connections selected
-in the current or previous two one-second buckets. The 3D galaxy keeps these
-paths when you choose **All nodes**. Select a graph in the bottom bar to see
-its fallback order, then tap a flag to focus that endpoint, including its
-TCP or QUIC port. Tap the dashboard connection status to find the displayed
-upstream or default graph. The traffic row locates the leading exit across
-graphs, preferring open streams.
+CipherRelay 2.4.0 shows single-node connections and graphs in the same 3D
+galaxy. Move the pointer over empty space for a gentle change of perspective,
+drag to orbit, and pinch or scroll to zoom. Select a planet to focus on it.
+Close the panel to return to your viewing angle or reset to the initial view.
+
+Follow the moving lights from this device to the named graph and its exits.
+All paths have the same width. More lights indicate more successful selections
+in the last minute. An open stream or a new selection in the current or previous
+two one-second buckets keeps the lights moving. A ring marks open streams.
+Faint lines mark previously used exits and dotted lines show standby paths.
+Reduced motion keeps static paths and counts. The dashboard and node map share
+one traffic sample per second while visible.
+
+The bottom bar shows the selected graph’s fallback order. Tap a numbered flag to
+focus its exact TCP or QUIC endpoint. Use **Set priority** in the graph editor
+to move a pin to any position. Tap the dashboard connection status to find the
+displayed upstream or default graph. The traffic row locates the leading exit
+across graphs, preferring open streams.
+
+With native 0.10.0, shared DNS captured by TUN can use the next eligible pin
+in the default graph if the preferred proxy fails to connect. DNS sockets owned
+by excluded processes keep their physical route. Website rules cannot redirect
+captured DNS. An explicit external upstream still takes priority for DNS.
 
 **Use this node** selects the upstream and pauses all graph bindings for
 new connections. Direct and fixed-node rules keep their priority. Choose

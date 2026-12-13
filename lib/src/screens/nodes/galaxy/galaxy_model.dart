@@ -231,6 +231,9 @@ String systemIdFor(String code) => 'country:$code';
 /// The body id of the device in the user's hand, at the centre.
 const String homeId = 'home';
 
+/// Default orbit angle, also used to place an otherwise empty catalogue.
+const galaxyAzimuth = 2.41;
+
 /// Everything the galaxy shows.
 class GalaxyScene {
   const GalaxyScene({required this.systems, this.connected = false});
@@ -305,7 +308,8 @@ class GalaxyScene {
     for (final system in systems) {
       radius = math.max(radius, (system.position - c).length + system.extent);
     }
-    return math.max(radius, c.length + 0.5);
+    // Include the inner orbits even in a one-country catalogue.
+    return math.max(radius, c.length + _homeClearance);
   }
 }
 
@@ -362,7 +366,7 @@ List<NodePlanet> _planetsOf(String code, List<GalaxyNode> nodes) {
           period: period,
           size: node.current ? 0.085 : 0.066,
           tiltAxis: unitOf(seed >> 3) * math.pi * 2,
-          tilt: (unitOf(seed >> 7) - 0.5) * 0.3,
+          tilt: (unitOf(seed >> 7) - 0.5) * 0.56,
         ),
       );
     }
@@ -419,7 +423,11 @@ GalaxyScene buildGalaxyScene(List<GalaxyNode> nodes, {bool connected = false}) {
       for (final code in codes)
         CountrySystem(
           code: code,
-          position: positions[code]!,
+          // Keep geographic X/Z placement. A stable elevation separates
+          // systems in depth without shifting them when health changes.
+          position:
+              positions[code]! +
+              Vec3(0, (unitOf(stableHash('$code/height')) - .5) * 1.45, 0),
           planets: planets[code]!,
           extent: extents[code]!,
         ),
@@ -432,7 +440,11 @@ GalaxyScene buildGalaxyScene(List<GalaxyNode> nodes, {bool connected = false}) {
 Vec3 _unknownSeed(List<Vec3> known) {
   if (known.isEmpty) {
     // Alone, it sits in front of home, towards the default camera.
-    return Vec3(math.sin(1.92) * 4.2, 0, math.cos(1.92) * 4.2);
+    return Vec3(
+      math.sin(galaxyAzimuth) * 4.2,
+      0,
+      math.cos(galaxyAzimuth) * 4.2,
+    );
   }
   var sum = Vec3.zero;
   var outer = 0.0;

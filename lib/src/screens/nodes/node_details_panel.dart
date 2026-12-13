@@ -404,7 +404,7 @@ class _NodeRow extends StatelessWidget {
             ),
             const SizedBox(width: 2),
             Icon(
-              Icons.chevron_right,
+              Icons.my_location_outlined,
               size: 18,
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -666,7 +666,7 @@ class _NodeDetails extends StatelessWidget {
         if (drift) ...[
           const SizedBox(height: 12),
           _Notice(
-            icon: Icons.compare_arrows,
+            icon: Icons.wrong_location_outlined,
             color: scheme.tertiaryContainer,
             onColor: scheme.onTertiaryContainer,
             text: context.l10n.egressDiffers(

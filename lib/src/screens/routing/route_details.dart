@@ -58,7 +58,7 @@ class RouteSummary extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                     subtitle: Text(trafficLabel(s, traffic, graph.at(pin))),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing: const Icon(Icons.info_outline, size: 18),
                     onTap: () => showRouteDetails(
                       context,
                       state,
@@ -107,7 +107,7 @@ class RouteSummary extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      const Icon(Icons.chevron_right, size: 18),
+                      const Icon(Icons.info_outline, size: 18),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -164,14 +164,13 @@ class _ChainPreview extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (index > 0) ...[
-                Icon(
-                  Icons.arrow_forward,
-                  color: theme.colorScheme.onSurfaceVariant,
-                  size: 14,
+              Text(
+                '${index + 1}',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.primary,
                 ),
-                const SizedBox(width: 6),
-              ],
+              ),
+              const SizedBox(width: 5),
               CountryFlagBadge(code: code, size: 20),
               const SizedBox(width: 5),
               Flexible(
@@ -192,7 +191,7 @@ class _ChainPreview extends StatelessWidget {
       children.add(Text('+$remaining', style: theme.textTheme.labelSmall));
     }
     return Wrap(
-      spacing: 6,
+      spacing: 14,
       runSpacing: 5,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: children,
@@ -324,6 +323,8 @@ class _RouteDetailsState extends State<_RouteDetails> {
                           pin: pin,
                           counts: selected.at(pin),
                         ),
+                      const SizedBox(height: 12),
+                      Text(s.routeStatsHint, style: theme.textTheme.bodySmall),
                     ],
                   ),
           ),

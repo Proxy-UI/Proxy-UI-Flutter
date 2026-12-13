@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
 
@@ -15,7 +13,6 @@ import 'galaxy_canvas.dart';
 import 'galaxy_flows.dart';
 import 'galaxy_model.dart';
 import 'galaxy_painter.dart';
-import 'route_links.dart';
 
 /// The same routed scene is used on the dashboard and in the full catalogue.
 /// Sampling never rebuilds the scene, changes the camera or resets selection.
@@ -56,6 +53,8 @@ class RoutedGalaxy extends StatefulWidget {
 typedef _Body = ({CountrySystem system, NodePlanet planet});
 
 class _RoutedGalaxyState extends State<RoutedGalaxy> {
+  // An open graph keeps its position while counts or the inspected pin change.
+  final _slots = <String, int>{};
   Map<String, _Body>? _bodies;
   Map<String, _Body> get bodies => _bodies ??= {
     for (final system in widget.scene.systems)
@@ -89,57 +88,97 @@ class _RoutedGalaxyState extends State<RoutedGalaxy> {
 
   /// Keep the inspected chain complete. Fill remaining lanes with the
   /// busiest other exits, bounded even for a 64 × 8 profile.
-  ({List<GalaxyRoute> routes, int remaining}) _routes(
+  ({List<GalaxyRoute> routes, List<GalaxyHub> hubs, int remaining}) _routes(
     RouteTraffic traffic,
     GraphTraffic focus,
     ColorScheme scheme,
   ) {
-    final routes = <GalaxyRoute>[];
-    final lanes = <String, int>{};
+    final candidates = <({GraphTraffic graph, NodeTarget pin, _Body body})>[];
+    final visible = <String, GraphTraffic>{};
     final other = <RouteExit>[];
-    final maxRoutes = traffic.graphs.fold(
-      1,
-      (n, g) => math.max(n, g.total.routes),
-    );
     var remaining = 0;
     void add(GraphTraffic graph, NodeTarget pin) {
-      final counts = graph.at(pin);
-      final body = bodies[pinNode(widget.state, pin)?.storageKey];
-      if (body == null || (counts == noRoutes && traffic.paused)) return;
-      if (routes.length >= 24) {
+      if (traffic.paused && graph.at(pin).open == 0) return;
+      final id = graph.graph.id;
+      final node = pinNode(widget.state, pin);
+      final body = bodies[node?.storageKey];
+      // A stale catalogue pin can still have measured traffic. Show the
+      // named graph but never attach the pin to another port's planet.
+      if (body == null && (graph != focus || node != null)) return;
+      if (candidates.length >= 24 ||
+          (!visible.containsKey(id) && visible.length >= hubPositions.length)) {
         remaining++;
         return;
       }
+      visible[id] = graph;
+      if (body != null) candidates.add((graph: graph, pin: pin, body: body));
+    }
+
+    if (focus.assigned ||
+        focus.hasTraffic ||
+        widget.graphId == focus.graph.id) {
+      for (final pin in focus.graph.chain) {
+        add(focus, pin);
+      }
+    }
+    for (final exit in traffic.exits) {
+      if (exit.graph != focus) other.add(exit);
+    }
+    if (other.length + candidates.length > 24 ||
+        traffic.graphs.length > hubPositions.length) {
+      other.sort(compareExits);
+    }
+    for (final exit in other) {
+      add(exit.graph, exit.pin);
+    }
+    _slots.removeWhere((id, _) => !visible.containsKey(id));
+    final hubs = <String, GalaxyHub>{};
+    for (final graph in visible.values) {
+      final id = graph.graph.id;
+      final slot = _slots.putIfAbsent(id, () {
+        var free = 0;
+        while (_slots.containsValue(free)) {
+          free++;
+        }
+        return free;
+      });
+      hubs[id] = (
+        id: id,
+        name: graph.graph.name,
+        slot: slot,
+        color: routeColor(scheme, slot),
+        active: graph.total.open > 0,
+        guide: !graph.hasTraffic,
+        flowing: graph.hasFlow,
+        density: flowDensity(graph.total.routes),
+      );
+    }
+    final lanes = <(String, String), int>{};
+    final routes = <GalaxyRoute>[];
+    for (final (:graph, :pin, :body) in candidates) {
+      final hub = hubs[graph.graph.id]!;
+      final counts = graph.at(pin);
+      // Multi-carrier pins from one graph can share an endpoint sprite.
       final lane = lanes.update(
-        body.planet.id,
+        (hub.id, body.planet.id),
         (n) => n + 1,
         ifAbsent: () => 0,
       );
       routes.add((
         system: body.system,
         planet: body.planet,
-        color: routeColor(scheme, graph.index),
-        weight: math.sqrt(counts.routes / maxRoutes),
+        hub: hub,
+        density: flowDensity(counts.routes),
         lane: lane.isEven ? lane ~/ 2 : -((lane + 1) ~/ 2),
         guide: counts == noRoutes,
         active: counts.open > 0,
         flowing: graph.flowing(pin),
       ));
     }
-
-    for (final pin in focus.graph.chain) {
-      add(focus, pin);
-    }
-    for (final exit in traffic.exits) {
-      if (exit.graph != focus) other.add(exit);
-    }
-    if (other.length + routes.length > 24) other.sort(compareExits);
-    for (final exit in other) {
-      add(exit.graph, exit.pin);
-    }
     // Paint the inspected graph last when several paths overlap.
     return (
       routes: routes.reversed.toList(growable: false),
+      hubs: hubs.values.toList(growable: false),
       remaining: remaining,
     );
   }
@@ -174,6 +213,11 @@ class _RoutedGalaxyState extends State<RoutedGalaxy> {
                 ),
             showUpstream: traffic.primary == null || traffic.paused,
             routes: map?.routes ?? const [],
+            hubs: map?.hubs ?? const [],
+            onHub: (id) {
+              widget.onGraph(id);
+              showRouteDetails(context, widget.state, graphId: id);
+            },
           ),
           if (chain)
             Positioned(
@@ -186,6 +230,7 @@ class _RoutedGalaxyState extends State<RoutedGalaxy> {
                   state: widget.state,
                   traffic: traffic,
                   graph: inspected,
+                  slot: _slots[inspected.graph.id] ?? 0,
                   compact: widget.compact,
                   selected: bodies[widget.selected]?.planet.node,
                   remaining: map!.remaining,
@@ -205,6 +250,7 @@ class _ChainBar extends StatelessWidget {
     required this.state,
     required this.traffic,
     required this.graph,
+    required this.slot,
     required this.selected,
     required this.remaining,
     required this.compact,
@@ -214,6 +260,7 @@ class _ChainBar extends StatelessWidget {
   final ProxyState state;
   final RouteTraffic traffic;
   final GraphTraffic graph;
+  final int slot;
   final GalaxyNode? selected;
   final int remaining;
   final bool compact;
@@ -225,84 +272,93 @@ class _ChainBar extends StatelessWidget {
     final theme = Theme.of(context);
     final s = context.l10n;
     final scheme = theme.colorScheme;
-    final color = routeColor(scheme, graph.index);
+    final color = routeColor(scheme, slot);
     final chain = graph.graph.chain;
     void details() => showRouteDetails(context, state, graphId: graph.graph.id);
-    final heading = Row(
-      children: [
-        Expanded(
-          child: PopupMenuButton<String>(
-            key: const Key('galaxy-choose-graph'),
-            tooltip: s.routeChooseGraph,
-            enabled: traffic.graphs.length > 1,
-            onSelected: onGraph,
-            itemBuilder: (context) => [
-              for (final entry in traffic.graphs)
-                CheckedPopupMenuItem(
-                  checked: entry == graph,
-                  value: entry.graph.id,
+    final heading = LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow =
+            constraints.maxWidth < 410 ||
+            MediaQuery.textScalerOf(context).scale(14) > 16;
+        return Row(
+          children: [
+            Expanded(
+              child: PopupMenuButton<String>(
+                key: const Key('galaxy-choose-graph'),
+                tooltip: s.routeChooseGraph,
+                enabled: traffic.graphs.length > 1,
+                onSelected: onGraph,
+                itemBuilder: (context) => [
+                  for (final entry in traffic.graphs)
+                    CheckedPopupMenuItem(
+                      checked: entry == graph,
+                      value: entry.graph.id,
+                      child: Text(
+                        entry.isDefault
+                            ? s.routeDefaultName(entry.graph.name)
+                            : entry.graph.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                child: SizedBox(
+                  height: 44,
+                  child: Row(
+                    children: [
+                      Icon(Icons.account_tree_outlined, size: 17, color: color),
+                      const SizedBox(width: 7),
+                      Flexible(
+                        child: Text(
+                          graph.graph.name,
+                          style: theme.textTheme.titleSmall,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (traffic.graphs.length > 1) ...[
+                        const SizedBox(width: 6),
+                        const Icon(Icons.more_horiz, size: 17),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (traffic.paused)
+              ResumeGraphs(state.websiteRules, compact: compact || narrow)
+            else if (remaining > 0)
+              Tooltip(
+                message: s.routeRemaining(remaining),
+                child: Text('+$remaining'),
+              )
+            else if (!compact)
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
                   child: Text(
-                    entry.isDefault
-                        ? s.routeDefaultName(entry.graph.name)
-                        : entry.graph.name,
-                    maxLines: 2,
+                    graph.hasTraffic
+                        ? s.routeCompactStats(
+                            graph.total.routes,
+                            graph.total.open,
+                          )
+                        : s.routeComponent,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-            ],
-            child: SizedBox(
-              height: 44,
-              child: Row(
-                children: [
-                  Icon(Icons.account_tree_outlined, size: 17, color: color),
-                  const SizedBox(width: 7),
-                  Flexible(
-                    child: Text(
-                      graph.graph.name,
-                      style: theme.textTheme.titleSmall,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (traffic.graphs.length > 1)
-                    const Icon(Icons.expand_more, size: 18),
-                ],
               ),
+            IconButton(
+              key: const Key('galaxy-graph-details'),
+              tooltip: s.routeDetails,
+              onPressed: details,
+              icon: const Icon(Icons.info_outline, size: 19),
             ),
-          ),
-        ),
-        if (traffic.paused)
-          ResumeGraphs(
-            state.websiteRules,
-            compact: compact || MediaQuery.sizeOf(context).width < 500,
-          )
-        else if (remaining > 0)
-          Tooltip(
-            message: s.routeRemaining(remaining),
-            child: Text('+$remaining'),
-          )
-        else if (!compact)
-          Flexible(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: Text(
-                graph.hasTraffic
-                    ? s.routeCompactStats(graph.total.routes, graph.total.open)
-                    : s.routeComponent,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ),
-        IconButton(
-          key: const Key('galaxy-graph-details'),
-          tooltip: s.routeDetails,
-          onPressed: details,
-          icon: const Icon(Icons.info_outline, size: 19),
-        ),
-      ],
+          ],
+        );
+      },
     );
     final pins = SingleChildScrollView(
       key: ValueKey(graph.graph.id),
@@ -310,15 +366,7 @@ class _ChainBar extends StatelessWidget {
       child: Row(
         children: [
           for (final (rank, pin) in chain.indexed) ...[
-            if (rank != 0)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                child: Icon(
-                  Icons.chevron_right,
-                  size: 17,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
+            if (rank != 0) const SizedBox(width: 8),
             _pin(context, rank, pin, color, details),
           ],
         ],

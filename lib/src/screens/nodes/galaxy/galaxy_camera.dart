@@ -70,6 +70,36 @@ class GalaxyCamera {
   /// Yaw speed left over from a fling, decaying.
   double spin = 0;
 
+  // Keep pointer movement separate from the user's drag angle. When the
+  // pointer leaves the sky the camera returns to that exact orientation.
+  Offset _look = Offset.zero;
+  Offset _aim = Offset.zero;
+  double _turn = 0;
+  double? _beforeFocus;
+  double _turnTo(double angle) {
+    final delta = angle - yaw;
+    return math.atan2(math.sin(delta), math.cos(delta));
+  }
+
+  double get heading => yaw + _look.dx;
+  double get elevation => tilt + _look.dy;
+
+  void lookAt(Offset? cursor, Size size) {
+    final viewport = _viewport(size);
+    if (cursor == null || !viewport.contains(cursor)) {
+      _aim = Offset.zero;
+      return;
+    }
+    final local = cursor - viewport.center;
+    _aim = Offset(
+      -.25 * local.dx / viewport.width,
+      .14 * local.dy / viewport.height,
+    );
+  }
+
+  // Hold a small target still while the user clicks it.
+  void hold() => _aim = _look;
+
   /// The distance that frames every system.
   double fitDistance = 24;
 
@@ -80,8 +110,8 @@ class GalaxyCamera {
   /// its height.
   double restTilt = _defaultTilt;
 
-  static const double defaultYaw = 1.92;
-  static const double _defaultTilt = 0.8;
+  static const double defaultYaw = galaxyAzimuth;
+  static const double _defaultTilt = .57;
 
   /// One turn every eight minutes.
   static const double driftSpeed = math.pi * 2 / 480;
@@ -100,15 +130,28 @@ class GalaxyCamera {
   void fit(double radius, Size canvas) {
     if (canvas.isEmpty) return;
     final size = _viewport(canvas).size;
-    restTilt = size.height > size.width * 1.2 ? 1.0 : _defaultTilt;
+    restTilt = size.height > size.width * 1.2 ? .82 : _defaultTilt;
     final focal = _focal(size);
-    final across = radius * focal / (size.width * 0.5);
-    final deep = radius * math.sin(restTilt) * focal / (size.height * 0.38);
-    fitDistance = math.max(8.0, math.max(across, deep) + radius * 0.25);
+    final across =
+        radius * focal / (size.width * (size.height > size.width ? .565 : .51));
+    final deep = radius * math.sin(restTilt) * focal / (size.height * 0.39);
+    fitDistance = math.max(8.0, math.max(across, deep) + radius * .36);
   }
 
-  /// Ease back to the whole galaxy.
+  /// A deliberate reset also restores the original viewing angle.
+  void reset() {
+    spin = 0;
+    _aim = Offset.zero;
+    _beforeFocus = defaultYaw;
+    overview();
+  }
+
+  /// Closing a detail panel returns the user to their original orbit.
   void overview() {
+    if (_beforeFocus case final angle?) {
+      _turn = _turnTo(angle);
+      _beforeFocus = null;
+    }
     goalTarget = home;
     goalDistance = fitDistance;
     goalTilt = restTilt;
@@ -116,15 +159,24 @@ class GalaxyCamera {
 
   /// Ease to frame [point] from [closeness] away.
   void focus(Vec3 point, double closeness) {
+    spin = 0;
+    _aim = Offset.zero;
+    // Approach from the nearer side, taking the short way around the disk.
+    _beforeFocus ??= yaw;
+    _turn = (point.x == 0 && point.z == 0)
+        ? 0
+        : _turnTo(math.atan2(point.x, point.z)).clamp(-.62, .62);
     goalTarget = point;
     goalDistance = closeness;
   }
 
   /// Orbit by a drag of [dx], [dy] pixels.
   void drag(double dx, double dy) {
-    yaw -= dx * 0.006;
-    goalTilt = (goalTilt + dy * 0.004).clamp(0.18, 1.35);
+    yaw = heading - dx * 0.006;
+    goalTilt = (elevation + dy * 0.004).clamp(0.18, 1.35);
     tilt = goalTilt;
+    _aim = _look = Offset.zero;
+    _turn = 0;
   }
 
   /// Zoom by [factor] (above one: closer).
@@ -135,6 +187,15 @@ class GalaxyCamera {
   /// Advance by [dt] seconds; [drifting] turns the disk slowly.
   void step(double dt, {required bool drifting}) {
     final ease = 1 - math.exp(-dt * 5.5);
+    if (_look != _aim) {
+      _look = _aim + (_look - _aim) * math.exp(-dt * 11);
+      if ((_aim - _look).distanceSquared < 1e-8) _look = _aim;
+    }
+    if (_turn != 0) {
+      final turn = _turn.abs() < 1e-4 ? _turn : _turn * ease;
+      yaw += turn;
+      _turn -= turn;
+    }
     tilt += (goalTilt - tilt) * ease;
     distance += (goalDistance - distance) * ease;
     target = target.lerp(goalTarget, ease);
@@ -144,16 +205,27 @@ class GalaxyCamera {
     if (drifting) yaw += driftSpeed * dt;
   }
 
+  void skipMotion() {
+    yaw += _turn;
+    spin = _turn = 0;
+    _aim = _look = Offset.zero;
+    tilt = goalTilt;
+    distance = goalDistance;
+    target = goalTarget;
+  }
+
   /// Whether it has arrived and nothing turns it (drift aside).
   bool get settled =>
       spin == 0 &&
+      _turn == 0 &&
+      _aim == _look &&
       (goalTilt - tilt).abs() < 1e-4 &&
       (goalDistance - distance).abs() < 1e-3 &&
       (goalTarget - target).length < 1e-3;
 
-  /// A long lens: depth still reads, but the far side of the disk is not
-  /// shrunk so much that its systems become specks.
-  static double _focal(Size size) => size.shortestSide * 1.4;
+  /// A wider field of view gives the near side room to move against the
+  /// far side. Keep the camera outside the outer orbit at overview zoom.
+  static double _focal(Size size) => size.shortestSide * .96;
 
   /// This frame's projection for a canvas of [size].
   Projection project(Size size) {
@@ -161,15 +233,15 @@ class GalaxyCamera {
     final eye =
         target +
         Vec3(
-              math.cos(tilt) * math.sin(yaw),
-              math.sin(tilt),
-              math.cos(tilt) * math.cos(yaw),
+              math.cos(elevation) * math.sin(heading),
+              math.sin(elevation),
+              math.cos(elevation) * math.cos(heading),
             ) *
             distance;
     return Projection(
       eye: eye,
       target: target,
-      center: Offset(viewport.center.dx, viewport.top + viewport.height * 0.54),
+      center: Offset(viewport.center.dx, viewport.top + viewport.height * .45),
       focal: _focal(viewport.size),
     );
   }

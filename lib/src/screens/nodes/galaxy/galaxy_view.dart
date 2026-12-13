@@ -13,7 +13,10 @@ import 'galaxy_model.dart';
 
 /// A body drawn this frame, for hit testing.
 class Hit {
-  const Hit(this.id, this.center, this.radius, this.depth);
+  Hit(this.id, this.center, this.radius, this.depth, {this.graphId});
+
+  final String? graphId;
+  Rect? nameplate;
 
   /// [homeId], a system id or a node id.
   final String id;
@@ -169,6 +172,7 @@ class GalaxyView extends ChangeNotifier {
     Hit? near;
     var nearest = double.infinity;
     for (final hit in hits) {
+      if (hit.nameplate?.contains(point) ?? false) return hit;
       final distance = (hit.center - point).distance;
       if (distance <= hit.radius &&
           (drawn == null || hit.depth < drawn.depth)) {

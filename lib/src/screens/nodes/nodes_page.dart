@@ -19,15 +19,13 @@ import 'control_server_dialog.dart';
 import 'galaxy/galaxy_canvas.dart';
 import 'galaxy/galaxy_model.dart';
 import 'galaxy/galaxy_painter.dart';
-import 'galaxy/route_galaxy.dart';
 import 'galaxy/routed_galaxy.dart';
-import '../routing/traffic_builder.dart';
 import '../routing/pin_info.dart';
 import 'node_actions.dart';
 import 'node_details_panel.dart';
 import 'node_list_view.dart';
 
-enum NodesView { routes, galaxy, list }
+enum NodesView { galaxy, list }
 
 final _galaxyTexts = Expando<GalaxyText>();
 
@@ -45,8 +43,6 @@ GalaxyText galaxyTextFor(BuildContext context) {
   );
 }
 
-/// The route flow and the node catalogue share the same node details.
-///
 /// Both catalogue views show the same filtered nodes and share one selection, so
 /// switching views keeps what the user was looking at.
 class NodesPage extends StatefulWidget {
@@ -181,44 +177,10 @@ class _NodesPageState extends State<NodesPage> {
     return ListenableBuilder(
       listenable: state.websiteRules,
       builder: (context, _) {
-        final routes = state.websiteRules.traffic.value.hasRoutes;
-        final preferred =
-            _view ??
-            (accessible
-                ? NodesView.list
-                : routes &&
-                      !state.websiteRules.graphsPaused &&
-                      widget.initialSelection == null &&
-                      _search.text.isEmpty
-                ? NodesView.routes
-                : NodesView.galaxy);
-        final view = !routes && preferred == NodesView.routes
-            ? NodesView.galaxy
-            : preferred;
+        final view = _view ?? (accessible ? NodesView.list : NodesView.galaxy);
         return LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 860;
-            if (view == NodesView.routes) {
-              final toggle = _ViewToggle(
-                view: view,
-                routes: true,
-                wide: wide,
-                onView: _switchView,
-              );
-              return TrafficBuilder(
-                store: state.websiteRules,
-                builder: (context, traffic) => RouteGalaxy(
-                  state: state,
-                  traffic: traffic,
-                  navigation: toggle,
-                  onSelect: (location) {
-                    _actions.focusedPin = location.pin;
-                    _sync(state);
-                    _showSheet(context, location.id);
-                  },
-                ),
-              );
-            }
             _sync(state);
             return view == NodesView.galaxy
                 ? _buildGalaxy(context, state, wide, constraints)
@@ -231,7 +193,6 @@ class _NodesPageState extends State<NodesPage> {
 
   void _switchView(NodesView next) => setState(() {
     _view = next;
-    if (next == NodesView.routes) _selected = null;
     if (next != NodesView.galaxy) _actions.focusedPin = null;
   });
 
@@ -311,7 +272,7 @@ class _NodesPageState extends State<NodesPage> {
         untestedUnlocated.isNotEmpty &&
         !_actions.testingMany &&
         constraints.maxHeight >= 520 &&
-        (!panelOpen || wide && constraints.maxWidth >= 990);
+        !panelOpen;
     return ClipRect(
       child: Stack(
         children: [
@@ -550,12 +511,10 @@ class _PanelSurface extends StatelessWidget {
 class _ViewToggle extends StatelessWidget {
   const _ViewToggle({
     required this.view,
-    required this.routes,
     required this.wide,
     required this.onView,
   });
   final NodesView view;
-  final bool routes;
   final bool wide;
   final ValueChanged<NodesView> onView;
 
@@ -566,13 +525,6 @@ class _ViewToggle extends StatelessWidget {
       key: const Key('nodes-view-toggle'),
       showSelectedIcon: false,
       segments: [
-        if (routes)
-          ButtonSegment(
-            value: NodesView.routes,
-            icon: const Icon(Icons.account_tree_outlined, size: 18),
-            label: wide ? Text(strings.routeLiveMap) : null,
-            tooltip: strings.routeLiveMap,
-          ),
         ButtonSegment(
           value: NodesView.galaxy,
           icon: const Icon(Icons.blur_circular, size: 18),
@@ -671,15 +623,10 @@ class _Toolbar extends StatelessWidget {
       ],
     );
     final state = context.watch<ProxyState>();
-    final routes = state.websiteRules.traffic.value.hasRoutes;
     final toggle = _ViewToggle(
       view: view,
-      routes: routes,
       onView: onView,
-      wide:
-          wide &&
-          !short &&
-          (!routes || MediaQuery.sizeOf(context).width >= 1150),
+      wide: wide && !short,
     );
     // Only where some node serves both does the carrier mean anything.
     final carrier = actions.offersCarrierChoice(state.nodes)
@@ -897,11 +844,23 @@ class _UnlocatedBanner extends StatelessWidget {
               Expanded(
                 child: Text(
                   context.l10n.unlocatedBanner(count),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall
                       ?.copyWith(color: scheme.onSecondaryContainer),
                 ),
               ),
-              TextButton(onPressed: onTest, child: Text(context.l10n.testNow)),
+              if (MediaQuery.sizeOf(context).width < 360)
+                IconButton(
+                  tooltip: context.l10n.testNow,
+                  icon: const Icon(Icons.speed),
+                  onPressed: onTest,
+                )
+              else
+                TextButton(
+                  onPressed: onTest,
+                  child: Text(context.l10n.testNow),
+                ),
             ],
           ),
         ),
