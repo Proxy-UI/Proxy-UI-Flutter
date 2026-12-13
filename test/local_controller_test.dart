@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxy_ui/src/ffi/proxy_ffi.dart';
 import 'package:proxy_ui/src/ffi/native_proxy_operations.dart';
+import 'package:proxy_ui/src/models/traffic_usage.dart';
 import 'package:proxy_ui/src/models/website_rule.dart';
 import 'package:proxy_ui/src/providers/proxy_provider.dart';
 import 'package:proxy_ui/src/services/local_controller.dart';
@@ -108,6 +109,38 @@ void main() {
           );
         }
 
+        final today = usageDate(DateTime.now());
+        final usageDirectory = await Directory(
+          '${directory.path}/traffic-usage-v1',
+        ).create();
+        await File('${usageDirectory.path}/$today.json').writeAsString(
+          jsonEncode({
+            'date': today,
+            'nodes': [
+              {
+                'node_id': first.nodeId,
+                'endpoint': {
+                  'host': first.host,
+                  'port': first.port,
+                  'transport': 'tcp',
+                },
+                'upload': 123,
+                'download': 456,
+              },
+            ],
+          }),
+        );
+        final dashboard = await NativeProxyOperations.shared.run(
+          'traffic_usage',
+          arguments: {'directory': directory.path},
+        );
+        final (code, usage) = await request('usage');
+        expect(code, 200);
+        expect(usage, dashboard);
+        expect(TrafficUsage.read(dashboard).days.values.single.values.single, (
+          upload: 123,
+          download: 456,
+        ));
         final (_, list) = await request('nodes');
         expect(
           (list['nodes'] as List).map((n) => n['id']),

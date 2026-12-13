@@ -22,6 +22,10 @@ class ApplePacketTunnelProxyService extends ProxyService {
   @override
   Stream<void> get connectionChanges => _vpn.changes;
   @override
+  Future<Map<String, dynamic>> trafficUsage({String? knownToday}) =>
+      _vpn.trafficUsage(knownToday: knownToday);
+
+  @override
   Future<void> initializePlatform() => _vpn.initialize();
   @override
   Future<void> restoreSystemSettings() async {}

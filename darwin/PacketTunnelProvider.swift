@@ -23,6 +23,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   private var startedAt = Date()
   private var activeProbes = 0
 
+  private static func profileDirectory() throws -> URL {
+    try FileManager.default.url(for: .applicationSupportDirectory,
+      in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("ProxyUI", isDirectory: true)
+  }
+
   // Probe sockets must originate in the provider. A containing-app probe is
   // captured by this VPN and measures selected-node -> candidate-node instead.
   override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
@@ -30,9 +35,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     let respond: ([String: Any]) -> Void = { value in
       completion(try? JSONSerialization.data(withJSONObject: value))
     }
-    if messageData.count <= 4096,
-      let request = try? JSONSerialization.jsonObject(with: messageData) as? [String: Any],
-      request["operation"] as? String == "switchUpstream" {
+    guard messageData.count <= 4096,
+      let request = try? JSONSerialization.jsonObject(with: messageData) as? [String: Any]
+    else { completion(nil); return }
+    if request["operation"] as? String == "trafficUsage" {
+      let known = request["knownToday"] as? String ?? ""
+      // The OS can launch the provider for a history read without starting a
+      // VPN. Serialize with start/stop so the opaque handle cannot be freed.
+      stateQueue.async {
+        guard !self.stopping, let cache = try? Self.profileDirectory() else { completion(nil); return }
+        let raw = cache.path.withCString { path in
+          known.withCString { proxy_packet_tunnel_traffic_usage(self.tunnel, path, $0) }
+        }
+        guard let raw = raw else { completion(nil); return }
+        defer { proxy_free_string(raw) }
+        completion(Data(bytes: raw, count: strlen(raw)))
+      }
+      return
+    }
+    if request["operation"] as? String == "switchUpstream" {
       guard let host = request["host"] as? String, !host.isEmpty, host.utf8.count <= 1024,
         !host.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
         let port = request["port"] as? Int, (1...65535).contains(port)
@@ -63,9 +84,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
       }
       return
     }
-    guard messageData.count <= 4096,
-      let request = try? JSONSerialization.jsonObject(with: messageData) as? [String: Any],
-      request["operation"] as? String == "probeNode",
+    guard request["operation"] as? String == "probeNode",
       let host = request["host"] as? String, !host.isEmpty, host.utf8.count <= 253,
       !host.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
       let port = request["port"] as? Int, (1...65535).contains(port),
@@ -113,8 +132,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         guard let json = String(data: data, encoding: .utf8), !json.contains("\0") else {
           throw TunnelConfigurationStore.failure("Invalid VPN configuration encoding.")
         }
-        let cache = try FileManager.default.url(for: .applicationSupportDirectory,
-          in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("ProxyUI", isDirectory: true)
+        let cache = try Self.profileDirectory()
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         self.diagnosticsURL = cache.appendingPathComponent("packet-tunnel-status.json")
         self.startedAt = Date()

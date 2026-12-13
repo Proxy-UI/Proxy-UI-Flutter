@@ -457,6 +457,17 @@ class ProxyService {
     });
   });
 
+  /// Days are local calendar dates. The first read after midnight refreshes
+  /// the full window even when a previous day was supplied.
+  Future<Map<String, dynamic>> trafficUsage({String? knownToday}) async {
+    final directory = _rulesDirectory ??=
+        (await getApplicationSupportDirectory()).path;
+    return NativeProxyOperations.shared.run(
+      'traffic_usage',
+      arguments: {'directory': directory, 'known_today': knownToday},
+    );
+  }
+
   /// List, set or remove a website rule in the profile [start] also loads.
   /// Answers `{"Ok": {"rules": [...]}}` or `{"Err": kind}`.
   Future<Map<String, dynamic>> websiteRules(Map<String, Object?> change) async {

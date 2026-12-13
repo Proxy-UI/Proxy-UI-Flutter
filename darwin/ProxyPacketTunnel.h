@@ -9,6 +9,7 @@ int32_t proxy_packet_tunnel_switch_upstream(const PacketTunnelRuntime *handle, c
 void proxy_packet_tunnel_cancel(const PacketTunnelRuntime *handle);
 char *proxy_packet_tunnel_last_error(const PacketTunnelRuntime *handle);
 char *proxy_packet_tunnel_routing_stats(const PacketTunnelRuntime *handle);
+char *proxy_packet_tunnel_traffic_usage(const PacketTunnelRuntime *handle, const char *cache_dir, const char *known_today);
 void proxy_packet_tunnel_destroy(PacketTunnelRuntime *handle);
 void proxy_free_string(char *value);
 

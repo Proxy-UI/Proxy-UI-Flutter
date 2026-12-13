@@ -8,7 +8,7 @@ Before you use CipherRelay, learn what stays on your Mac and what is sent over t
 
 ### Data on your Mac
 
-Server addresses, connection keys, settings and cached node lists are saved in the app’s sandbox preferences. A copy of the current tunnel configuration is stored in the macOS Keychain for the extension. Connection diagnostics and DNS mappings may contain destination hostnames or IP addresses. Logs stay local; log files are pruned by age (three days) and size when the app runs.
+Server addresses, connection keys, settings and cached node lists are saved in the app’s sandbox preferences. A copy of the current tunnel configuration is stored in the macOS Keychain for the extension. Connection diagnostics and DNS mappings may contain destination hostnames or IP addresses. Logs stay local; log files are pruned by age (three days) and size when the app runs. The Usage dashboard stores local dates, proxy endpoints, optional node IDs and byte counts in the tunnel extension. It keeps the last 30 days and removes expired records when it runs or you open the dashboard.
 
 ### Network connections you choose
 
@@ -22,7 +22,7 @@ Encryption with your configured key protects the supported proxy connection betw
 
 No tunnel starts just because you read this notice. You choose when to connect and grant the macOS VPN permission. Disconnect to stop this app’s tunnel. You can edit or clear saved server settings in the app and remove the VPN configuration in macOS settings. Local files can be managed from the app’s log folder and sandbox container. Do not include connection keys or unredacted logs in public support reports.
 
-Developer: JIANBO LIU. Policy updated: 14 September 2026. Support: https://github.com/Proxy-UI/Proxy-UI-Flutter/issues (GitHub handles data you choose to submit under its own privacy policy).
+Developer: JIANBO LIU. Policy updated: 14 December 2026. Support: https://github.com/Proxy-UI/Proxy-UI-Flutter/issues (GitHub handles data you choose to submit under its own privacy policy).
 
 ## 隐私与连接说明
 
@@ -30,7 +30,7 @@ Developer: JIANBO LIU. Policy updated: 14 September 2026. Support: https://githu
 
 ### 保存在 Mac 上的数据
 
-服务器地址、连接密钥、设置和缓存节点列表保存在应用沙盒的偏好设置中。当前隧道配置的副本保存在 macOS 钥匙串，供扩展使用。连接诊断和 DNS 映射可能包含目标域名或 IP 地址。日志仅保存在本地；应用运行时会按时间（三天）和容量清理日志文件。
+服务器地址、连接密钥、设置和缓存节点列表保存在应用沙盒的偏好设置中。当前隧道配置的副本保存在 macOS 钥匙串，供扩展使用。连接诊断和 DNS 映射可能包含目标域名或 IP 地址。日志仅保存在本地；应用运行时会按时间（三天）和容量清理日志文件。 用量看板在隧道扩展内保存本地日期、代理节点地址、可选的节点标识和上下行字节数。保留最近 30 天，扩展运行或打开看板时清理过期记录。
 
 ### 由你选择的网络连接
 
@@ -44,4 +44,4 @@ Developer: JIANBO LIU. Policy updated: 14 September 2026. Support: https://githu
 
 阅读本说明不会启动隧道。连接由你主动发起，并由你授予 macOS VPN 权限。断开连接即可停止本应用的隧道。你可以在应用中修改或清空保存的服务器设置，并在 macOS 设置中移除 VPN 配置。本地文件可通过应用日志目录和沙盒容器管理。请勿在公开支持反馈中包含连接密钥或未经脱敏的日志。
 
-开发者：JIANBO LIU。更新日期：2026 年 9 月 14 日。支持：https://github.com/Proxy-UI/Proxy-UI-Flutter/issues（你主动提交给 GitHub 的信息受其隐私政策约束）。
+开发者：JIANBO LIU。更新日期：2026 年 12 月 14 日。支持：https://github.com/Proxy-UI/Proxy-UI-Flutter/issues（你主动提交给 GitHub 的信息受其隐私政策约束）。

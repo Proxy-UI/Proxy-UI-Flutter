@@ -89,6 +89,12 @@ class _AgentAccessState extends State<AgentAccess> {
         'GET /v1/scheduler',
       ),
       _Operation(
+        s.usageTitle,
+        Icons.bar_chart_rounded,
+        'get_traffic_usage',
+        'GET /v1/usage',
+      ),
+      _Operation(
         s.routeProbe,
         Icons.radar_rounded,
         'run_node_probe',

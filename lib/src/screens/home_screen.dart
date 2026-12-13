@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
@@ -20,8 +18,17 @@ import 'store_demo_screen.dart';
 import 'store_privacy_screen.dart';
 import 'subscription_page.dart';
 import 'website_rules_page.dart';
+import 'usage/usage_page.dart';
 
-enum _Destination { proxy, nodes, logs, launchers, subscription, websiteRules }
+enum _Destination {
+  proxy,
+  nodes,
+  usage,
+  logs,
+  launchers,
+  subscription,
+  websiteRules,
+}
 
 /// The application shell: a navigation rail beside the page on wide
 /// windows, a navigation bar beneath it on phones, and a power control that
@@ -44,6 +51,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<_Destination> get _destinations => [
     _Destination.proxy,
     _Destination.nodes,
+    _Destination.usage,
     _Destination.logs,
     if (ProxyLauncherService.isSupported) _Destination.launchers,
     if (!BuildCapabilities.usesPacketTunnel) _Destination.websiteRules,
@@ -74,6 +82,11 @@ class _HomeScreenState extends State<HomeScreen> {
       icon: Icons.hub_outlined,
       selected: Icons.hub,
       label: context.l10n.nodes,
+    ),
+    _Destination.usage => (
+      icon: Icons.bar_chart_rounded,
+      selected: Icons.bar_chart_rounded,
+      label: context.l10n.usageTab,
     ),
     _Destination.logs => (
       icon: Icons.terminal_outlined,
@@ -106,6 +119,7 @@ class _HomeScreenState extends State<HomeScreen> {
       initialLocation: _nodesSelection,
       expandGalaxy: _expandGalaxy,
     ),
+    _Destination.usage => const UsagePage(),
     _Destination.logs => const LogPage(),
     _Destination.launchers => LauncherPage(
       defaultPort: context.select<ProxyState, int>(
@@ -115,6 +129,28 @@ class _HomeScreenState extends State<HomeScreen> {
     _Destination.subscription => const SubscriptionPage(),
     _Destination.websiteRules => const WebsiteRulesPage(),
   };
+
+  Future<void> _showMore(Iterable<_Destination> remaining) async {
+    final choice = await showModalBottomSheet<_Destination>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final destination in remaining)
+              ListTile(
+                selected: destination == _current,
+                leading: Icon(_describe(destination).icon),
+                title: Text(_describe(destination).label),
+                onTap: () => Navigator.pop(context, destination),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && choice != null) _go(choice);
+  }
 
   PreferredSizeWidget _appBar() {
     // Every preference about how the app looks lives here, on every layout;
@@ -127,7 +163,10 @@ class _HomeScreenState extends State<HomeScreen> {
       const ColorSeedMenu(),
       const ThemeToggle(),
     ];
-    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+    if (Theme.of(context).platform
+        case TargetPlatform.windows ||
+            TargetPlatform.linux ||
+            TargetPlatform.macOS) {
       return AppWindowTitleBar(title: AppBrand.name, actions: actions);
     }
     final scheme = Theme.of(context).colorScheme;
@@ -146,6 +185,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final compact = MediaQuery.sizeOf(context).width < _compactWidth;
     final destinations = _destinations;
     final index = destinations.indexOf(_current);
+    final overflow = compact && destinations.length > 5;
     final body = AnimatedSwitcher(
       duration: const Duration(milliseconds: 260),
       switchInCurve: Curves.easeOutCubic,
@@ -171,6 +211,7 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 NavigationRail(
+                  scrollable: true,
                   selectedIndex: index,
                   onDestinationSelected: (i) => _go(destinations[i]),
                   labelType: NavigationRailLabelType.all,
@@ -190,15 +231,27 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
       bottomNavigationBar: compact
           ? NavigationBar(
-              selectedIndex: index,
-              onDestinationSelected: (i) => _go(destinations[i]),
+              selectedIndex: overflow && index >= 4 ? 4 : index,
+              onDestinationSelected: (i) {
+                if (overflow && i == 4) {
+                  _showMore(destinations.skip(4));
+                } else {
+                  _go(destinations[i]);
+                }
+              },
               labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
               destinations: [
-                for (final destination in destinations)
+                for (final destination in destinations.take(overflow ? 4 : 5))
                   NavigationDestination(
                     icon: Icon(_describe(destination).icon),
                     selectedIcon: Icon(_describe(destination).selected),
                     label: _describe(destination).label,
+                  ),
+                if (overflow)
+                  NavigationDestination(
+                    icon: const Icon(Icons.more_horiz_rounded),
+                    selectedIcon: Icon(_describe(_current).selected),
+                    label: context.l10n.usageMore,
                   ),
               ],
             )

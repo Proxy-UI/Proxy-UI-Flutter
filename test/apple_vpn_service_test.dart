@@ -78,6 +78,22 @@ void main() {
     },
   );
 
+  test('history can be read without starting the Apple VPN', () async {
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      calls.add(call);
+      if (call.arguments == null) return null;
+      return '{"today":"2026-12-14","days":[],"retained_days":30}';
+    });
+    final service = ApplePacketTunnelProxyService(vpn: AppleVpnService());
+    addTearDown(service.dispose);
+    expect((await service.trafficUsage())['days'], isEmpty);
+    final data = await service.trafficUsage(knownToday: '2026-12-14');
+    expect(data['retained_days'], 30);
+    expect(calls.map((call) => call.method), ['trafficUsage', 'trafficUsage']);
+    expect(calls.last.arguments, '2026-12-14');
+    expect(service.isRunning, isFalse);
+  });
+
   test('provider probe preserves protocol and bounds its deadline', () async {
     messenger.setMockMethodCallHandler(methods, (call) async {
       calls.add(call);

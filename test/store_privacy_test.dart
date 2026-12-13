@@ -24,10 +24,11 @@ void main() {
     expect(find.text('Privacy and your connection'), findsOneWidget);
     final button = find.text('I understand — continue');
     await tester.scrollUntilVisible(
-      button,
+      button.hitTestable(),
       350,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(applicationBuilds, 1);
@@ -42,7 +43,10 @@ void main() {
   testWidgets(
     'current acknowledgement opens app and stale acknowledgement does not',
     (tester) async {
-      for (final revision in [0, StorePrivacyGate.policyVersion]) {
+      for (final revision in [
+        StorePrivacyGate.policyVersion - 1,
+        StorePrivacyGate.policyVersion,
+      ]) {
         SharedPreferences.setMockInitialValues({
           StorePrivacyGate.acknowledgementKey: revision,
         });

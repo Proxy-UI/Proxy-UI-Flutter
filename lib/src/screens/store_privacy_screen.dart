@@ -10,7 +10,7 @@ class StorePrivacyGate extends StatefulWidget {
   const StorePrivacyGate({super.key, required this.applicationBuilder});
 
   static const acknowledgementKey = 'store_privacy_acknowledgement';
-  static const policyVersion = 1;
+  static const policyVersion = 2;
   final Widget Function() applicationBuilder;
 
   @override
