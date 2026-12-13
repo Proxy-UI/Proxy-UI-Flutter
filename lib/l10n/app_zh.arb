@@ -434,7 +434,7 @@
   "socksUdp": "SOCKS5 UDP",
   "proxyUdpThroughTheServer": "手动启用后通过服务器代理 UDP，不参与 Auto 属地分流",
   "directUdpFallback": "UDP 直连回退",
-  "whenSocksUdpIsOffSendVpnTunUdp": "关闭 SOCKS5 UDP 时，让 VPN/TUN 的 UDP 流量直连，而非阻断",
+  "whenSocksUdpIsOffSendVpnTunUdp": "默认关闭。未开启 SOCKS5 UDP 时，打开此项会让非 DNS 的 UDP 流量绕过代理，直接走本地网络。",
   "reverseGeo": "反向地区分流",
   "reverseGeoLocationRoutingLogic": "反转基于地理位置的路由逻辑",
   "shutdownFailedRetryFromWindow": "未能完成退出，窗口已保留。请在窗口中重试。",

@@ -980,7 +980,7 @@
   "socksUdp": "SOCKS5 UDP",
   "proxyUdpThroughTheServer": "Opt in to proxy UDP through the server; independent of Auto routing",
   "directUdpFallback": "Direct UDP fallback",
-  "whenSocksUdpIsOffSendVpnTunUdp": "When SOCKS5 UDP is off, send VPN/TUN UDP directly instead of blocking it",
+  "whenSocksUdpIsOffSendVpnTunUdp": "Off by default. With SOCKS5 UDP off, enabling this sends non-DNS UDP over the physical network outside the proxy.",
   "reverseGeo": "Reverse Geo",
   "reverseGeoLocationRoutingLogic": "Reverse geo-location routing logic",
   "shutdownFailedRetryFromWindow": "Shutdown could not finish. The window remains open; please retry from the window.",

@@ -349,12 +349,12 @@ void main() {
       await MacBundleUpdate.handOff(staged, target, sleeper.pid, reopen: false);
       await sleeper.exitCode;
 
-      for (var i = 0; i < 40; i++) {
-        if (await File('${target.path}/version.txt').readAsString() == 'new') {
-          break;
-        }
+      // The target briefly disappears between the backup and install renames.
+      // Wait for the staged bundle to move before reading the installed file.
+      for (var i = 0; i < 40 && await staged.exists(); i++) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
+      expect(await staged.exists(), isFalse);
       expect(await File('${target.path}/version.txt').readAsString(), 'new');
     }, skip: Platform.isWindows ? 'POSIX shell script test' : false);
 

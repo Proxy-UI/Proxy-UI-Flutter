@@ -80,7 +80,7 @@ class ProxyConfigModel {
     this.sessionKey,
     bool? autoProxy,
     this.udpEnabled = false,
-    bool? udpDirectFallback,
+    this.udpDirectFallback = false,
     this.tunEnabled = false,
     bool? tunFakeIp,
     this.tunDnsServer = '',
@@ -95,8 +95,6 @@ class ProxyConfigModel {
        // Preserve the hostname for upstream resolution. Advertising real AAAA
        // answers makes iOS prefer IPv6 even when the selected node lacks it.
        tunFakeIp = tunFakeIp ?? BuildCapabilities.isIOS,
-       udpDirectFallback =
-           udpDirectFallback ?? !BuildCapabilities.usesPacketTunnel,
        tunBypassProcesses = _normalizeProcessNames(tunBypassProcesses),
        tunBypassWeGame =
            tunBypassWeGame ?? suggestsWeGameBypass(tunBypassProcesses),
@@ -165,11 +163,7 @@ class ProxyConfigModel {
         autoProxy: _parseBool(json['autoProxy'], true),
         // UDP proxying is opt-in, including legacy and imported configs.
         udpEnabled: _parseBool(json['udpEnabled'], false),
-        // Retain explicit legacy desktop fallback preferences.
-        udpDirectFallback: _parseBool(
-          json['udpDirectFallback'],
-          !BuildCapabilities.usesPacketTunnel,
-        ),
+        udpDirectFallback: _parseBool(json['udpDirectFallback'], false),
         // TUN is opt-in so legacy configurations never start changing system
         // routes after an application upgrade.
         tunEnabled: _parseBool(json['tunEnabled'], false),

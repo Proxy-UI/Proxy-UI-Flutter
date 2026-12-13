@@ -70,7 +70,7 @@ class FakeProxyService extends ProxyService {
     String? sessionKey,
     bool autoProxy = true,
     bool udpEnabled = true,
-    bool udpDirectFallback = true,
+    bool udpDirectFallback = false,
     bool tunEnabled = false,
     bool tunFakeIp = false,
     String tunDnsServer = '',
