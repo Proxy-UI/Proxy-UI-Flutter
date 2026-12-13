@@ -90,7 +90,7 @@ class _AgentAccessState extends State<AgentAccess> {
       ),
       _Operation(
         s.routeProbe,
-        Icons.play_arrow_outlined,
+        Icons.radar_rounded,
         'run_node_probe',
         'POST /v1/probes',
         args: {'scope': 'active'},
@@ -110,7 +110,7 @@ class _AgentAccessState extends State<AgentAccess> {
       ),
       _Operation(
         policy.enabled ? s.routePause : s.routeResume,
-        policy.enabled ? Icons.pause : Icons.play_arrow,
+        policy.enabled ? Icons.pause : Icons.schedule_rounded,
         'set_probe_scheduler',
         'PATCH /v1/scheduler',
         args: {'enabled': !policy.enabled},
@@ -205,7 +205,7 @@ class _AgentAccessState extends State<AgentAccess> {
       ),
       _Operation(
         s.routeAgentSwitch,
-        Icons.swap_horiz,
+        Icons.radio_button_checked,
         'switch_node',
         'POST /v1/switch',
         args: chain.first,
@@ -213,14 +213,16 @@ class _AgentAccessState extends State<AgentAccess> {
       if (store.supportsGraphActions) ...[
         _Operation(
           store.graphsPaused ? s.routeResumeGraphs : s.routePauseGraphs,
-          store.graphsPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+          store.graphsPaused
+              ? Icons.account_tree_outlined
+              : Icons.pause_rounded,
           'set_route_graphs_paused',
           'PATCH /v1/routes',
           args: {'paused': !store.graphsPaused},
         ),
         _Operation(
           s.routePromote,
-          Icons.vertical_align_top_rounded,
+          Icons.push_pin_outlined,
           'promote_route_node',
           'PATCH /v1/routes/$id',
           args: {'id': id, 'node': chain.last, 'resume': false},

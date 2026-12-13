@@ -10,7 +10,7 @@ import 'package:proxy_ui/src/providers/proxy_provider.dart';
 import 'package:proxy_ui/src/screens/dashboard_page.dart';
 import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_canvas.dart';
 import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_painter.dart';
-import 'package:proxy_ui/src/screens/nodes/galaxy/route_links.dart';
+import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_flows.dart';
 import 'package:proxy_ui/src/screens/nodes/nodes_page.dart';
 import 'package:proxy_ui/src/services/desktop_settings.dart';
 import 'package:proxy_ui/src/services/website_rules.dart';
@@ -196,28 +196,29 @@ void main() {
       await tester.tap(find.byKey(const Key('connection-location')));
       await tester.pumpAndSettle();
       expect(opened, exit);
-      expect(find.byKey(const Key('route-hub-day')), findsOneWidget);
-      expect(find.byKey(const Key('route-hub-work')), findsOneWidget);
-      expect(find.text('Singapore'), findsOneWidget);
-      final links = tester
-          .widgetList<CustomPaint>(find.byType(CustomPaint))
-          .map((p) => p.painter)
-          .whereType<RouteLinks>()
-          .single
-          .links;
-      expect(links, hasLength(5));
-      expect(links[1].weight, greaterThan(links[2].weight));
-      expect(links[1].active, isFalse);
+      final canvas = find.byType(GalaxyCanvas);
+      final initial = tester.widget<GalaxyCanvas>(canvas);
+      final camera = tester.state(canvas);
+      expect(initial.hubs.map((h) => h.id), ['day', 'work']);
+      expect(find.text('SG'), findsOneWidget);
+      expect(initial.routes, hasLength(3));
+      final day = initial.routes.where((r) => r.hub.id == 'day');
+      final short = day.singleWhere((r) => r.planet.id != exit);
+      final open = day.singleWhere((r) => r.planet.id == exit);
+      final work = initial.routes.singleWhere((r) => r.hub.id == 'work');
+      expect(short.density, greaterThan(open.density));
+      expect(short.active, isFalse);
       expect(
-        links[1].flowing,
+        short.flowing,
         isTrue,
         reason: 'A short request closed before the last poll.',
       );
-      expect(links[2].active, isTrue);
-      expect(links.last.weight, 0);
+      expect(open.active, isTrue);
+      expect(work.planet, same(short.planet));
+      expect(work.density, 0);
       expect(
-        links.last.guide,
-        isFalse,
+        work.flowing,
+        isTrue,
         reason: 'Long streams survive the rolling window.',
       );
       final before = service.polls;
@@ -240,7 +241,7 @@ void main() {
           tester
                   .widget<CustomPaint>(find.byKey(const Key('route-motion')))
                   .painter!
-              as RouteTrails;
+              as GalaxyCurrents;
       final start = trail.phase.value;
       await tester.pump(const Duration(milliseconds: 20));
       expect(trail.phase.value, start);
@@ -262,15 +263,9 @@ void main() {
           const FakeAccessibilityFeatures(disableAnimations: true);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('route-pin-day-0')), findsNothing);
-      expect(find.byKey(const Key('route-pin-work-0')), findsOneWidget);
       expect(traffic.value.total, (routes: 2, open: 3));
-      await tester.tap(find.byKey(const Key('show-all-nodes')));
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<GalaxyCanvas>(find.byType(GalaxyCanvas)).showUpstream,
-        isFalse,
-      );
+      expect(tester.state(canvas), same(camera));
+      expect(tester.widget<GalaxyCanvas>(canvas).showUpstream, isFalse);
       final map = tester.widget<GalaxyCanvas>(find.byType(GalaxyCanvas));
       expect(map.routes.where((r) => r.active), hasLength(2));
       expect(map.routes.where((r) => r.guide), hasLength(1));
@@ -295,19 +290,25 @@ void main() {
     (tester) async {
       final service = _Service();
       await _show(tester, service, const NodesPage(), const Size(360, 812));
-      await tester.tap(find.byKey(const Key('route-hub-work')));
+      final sky = find.byKey(const Key('galaxy-canvas'));
+      final view =
+          (tester.widget<CustomPaint>(sky).painter! as GalaxyPainter).view;
+      final hit = view.hits.singleWhere((hit) => hit.graphId == 'work');
+      await tester.tapAt(tester.getTopLeft(sky) + hit.center);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('route-details')), findsOneWidget);
       expect(find.text('0 in 60s · 1 open'), findsOneWidget);
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('route-pin-day-0')));
+      expect(
+        view.hits.singleWhere((h) => h.graphId == 'work').center,
+        hit.center,
+      );
+      await tester.tap(find.byKey(const Key('galaxy-pin-work-0')));
       await tester.pumpAndSettle();
       expect(find.text('Day · TCP'), findsOneWidget);
       expect(find.text('Work · TCP'), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.blur_circular));
+      tester.widget<GalaxyCanvas>(find.byType(GalaxyCanvas)).onSelect(null);
       await tester.pumpAndSettle();
       expect(find.byType(GalaxyCanvas), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
@@ -468,7 +469,7 @@ void main() {
   );
 
   testWidgets(
-    'a dense profile pages exact pins without reusing a stale country',
+    'a dense profile keeps stale pins inspectable without inventing destinations',
     (tester) async {
       tester.platformDispatcher.textScaleFactorTestValue = 1.4;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -482,13 +483,22 @@ void main() {
       final chain = [
         for (int i = 0; i < 8; i++) {..._Service.hk, 'port': 9000 + i},
       ];
+      final valid = [
+        for (final node in state.nodes.take(8))
+          {
+            'node_id': node.nodeId,
+            'host': node.endpoint!.host,
+            'port': node.endpoint!.port,
+            'transport': 'tcp',
+          },
+      ];
       final graphs = [
         for (int i = 0; i < 64; i++)
           {
             'id': 'g$i',
             'name': 'G$i ${'路由图' * 18}',
             'connect_timeout_ms': 1200,
-            'chain': chain,
+            'chain': i == 0 ? chain : valid,
           },
       ];
       final rows = [
@@ -498,7 +508,7 @@ void main() {
             'active': true,
             'connections': 8,
             'flows': [
-              for (final pin in chain)
+              for (final pin in (graph['chain']! as List<Map>))
                 {...pin, 'routes_60s': 120, 'active_connections': 1},
             ],
           },
@@ -515,13 +525,14 @@ void main() {
         routes: 61440,
         open: 512,
       ));
-      expect(find.byKey(const Key('route-pin-g0-0')), findsOneWidget);
+      final first = tester.widget<GalaxyCanvas>(find.byType(GalaxyCanvas));
+      expect(first.hubs.first.id, 'g0');
+      expect(first.hubs, hasLength(4));
+      expect(first.routes, hasLength(24));
+      expect(first.routes.where((r) => r.hub.id == 'g0'), isEmpty);
+      expect(find.byKey(const Key('galaxy-pin-g0-0')), findsOneWidget);
       expect(find.text('Hong Kong'), findsNothing);
-      expect(find.byKey(const Key('route-hub-g63')), findsNothing);
-      await tester.tap(find.byTooltip('Next paths'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('route-pin-g0-0')), findsNothing);
-      await tester.tap(find.byKey(const Key('filter-routes')));
+      await tester.tap(find.byKey(const Key('galaxy-choose-graph')));
       await tester.pumpAndSettle();
       final last = find.byWidgetPredicate(
         (item) => item is CheckedPopupMenuItem<String> && item.value == 'g63',
@@ -530,7 +541,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(last);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('route-hub-g63')), findsOneWidget);
+      expect(find.byKey(const Key('galaxy-pin-g63-0')), findsOneWidget);
+      final updated = tester.widget<GalaxyCanvas>(find.byType(GalaxyCanvas));
+      expect(updated.scene, same(first.scene));
+      expect(updated.hubs.first.id, 'g63');
+      expect(updated.routes, hasLength(24));
+      expect(updated.routes.where((r) => r.hub.id == 'g63'), hasLength(8));
       await tester.pumpWidget(const SizedBox());
       service.stalled!.complete({
         'Ok': {'graphs': []},

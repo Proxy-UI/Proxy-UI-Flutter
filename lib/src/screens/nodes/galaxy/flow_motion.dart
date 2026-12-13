@@ -10,13 +10,13 @@ class FlowMotion extends StatefulWidget {
   const FlowMotion({
     super.key,
     required this.painter,
-    this.camera,
-    this.visible,
+    required this.camera,
+    required this.visible,
   });
 
   final CustomPainter Function(ValueListenable<double> phase) painter;
-  final Listenable? camera;
-  final bool Function()? visible;
+  final Listenable camera;
+  final bool Function() visible;
 
   @override
   State<FlowMotion> createState() => _FlowMotionState();
@@ -36,15 +36,15 @@ class _FlowMotionState extends State<FlowMotion> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.camera?.addListener(_cameraChanged);
+    widget.camera.addListener(_cameraChanged);
   }
 
   @override
   void didUpdateWidget(FlowMotion old) {
     super.didUpdateWidget(old);
     if (old.camera != widget.camera) {
-      old.camera?.removeListener(_cameraChanged);
-      widget.camera?.addListener(_cameraChanged);
+      old.camera.removeListener(_cameraChanged);
+      widget.camera.addListener(_cameraChanged);
     }
     _cameraChanged();
   }
@@ -68,7 +68,7 @@ class _FlowMotionState extends State<FlowMotion> with WidgetsBindingObserver {
     final play =
         _visible &&
         (state == null || state == AppLifecycleState.resumed) &&
-        (widget.visible?.call() ?? true);
+        widget.visible();
     if (play == (_timer != null)) return;
     if (!play) {
       _timer?.cancel();
@@ -95,37 +95,41 @@ class _FlowMotionState extends State<FlowMotion> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.camera?.removeListener(_cameraChanged);
+    widget.camera.removeListener(_cameraChanged);
     _timer?.cancel();
     _phase.dispose();
     super.dispose();
   }
 }
 
-/// A cubic shared by the stationary line and moving light. Evaluating the
-/// polynomial keeps path measurement and extraction out of every frame.
-class FlowCurve {
-  FlowCurve(this.from, this.a, this.b, this.to);
+/// Traffic changes how many lights pass, never the weight of the course.
+const courseWidth = 1.6;
 
-  final Offset from, a, b, to;
+/// A world-space quadratic projects to a rational quadratic. The same
+/// conic and weight drive both the painted line and the travelling lights.
+class FlowCurve {
+  FlowCurve(this.from, this.control, this.to, this.weight);
+
+  final Offset from, control, to;
+  final double weight;
 
   late final path = Path()
     ..moveTo(from.dx, from.dy)
-    ..cubicTo(a.dx, a.dy, b.dx, b.dy, to.dx, to.dy);
+    ..conicTo(control.dx, control.dy, to.dx, to.dy, weight);
 
   late final length =
-      ((a - from).distance +
-          (b - a).distance +
-          (to - b).distance +
+      ((control - from).distance +
+          (to - control).distance +
           (to - from).distance) *
       .5;
 
   Offset at(double t) {
     final u = 1 - t;
-    final p = u * u * u, q = 3 * u * u * t, r = 3 * u * t * t, s = t * t * t;
+    final p = u * u, q = 2 * weight * u * t, r = t * t;
+    final sum = p + q + r;
     return Offset(
-      p * from.dx + q * a.dx + r * b.dx + s * to.dx,
-      p * from.dy + q * a.dy + r * b.dy + s * to.dy,
+      (p * from.dx + q * control.dx + r * to.dx) / sum,
+      (p * from.dy + q * control.dy + r * to.dy) / sum,
     );
   }
 
@@ -140,15 +144,15 @@ class FlowCurve {
 /// Travelling, tapered pulses. A second head enters before the previous one
 /// reaches its destination, even on short links mostly hidden by the orbs.
 class FlowTrail {
-  FlowTrail(Color color, double width, bool dark, this.offset)
+  FlowTrail(Color color, bool dark, this.offset, this.density)
     : _glow = Paint()..color = color.withValues(alpha: dark ? .34 : .24),
       _core = Paint()..color = Colors.white,
-      _radius = 1.65 + width * .28,
+      _radius = 1.9,
       _tail = List.generate(8, (i) {
         final f = (i + 1) / 8;
         return Paint()
           ..strokeCap = StrokeCap.round
-          ..strokeWidth = (width * .72 + 1.6) * (.32 + .68 * f)
+          ..strokeWidth = (courseWidth * .72 + 1.3) * (.32 + .68 * f)
           ..color = Color.lerp(
             color,
             Colors.white,
@@ -157,15 +161,16 @@ class FlowTrail {
       }, growable: false);
 
   final double offset;
+  final int density;
   final double _radius;
   final Paint _glow, _core;
   final List<Paint> _tail;
 
   void paint(Canvas canvas, FlowCurve curve, double phase) {
-    final count = (curve.length / 132).ceil().clamp(2, 5);
+    final count = (curve.length / 150).ceil().clamp(2, 4) + density;
     final step =
         math.min(.60 / count, 65 / math.max(1, curve.length)) / _tail.length;
-    final start = (phase + offset) % 1;
+    final start = (phase * count + offset) % 1;
     for (var head = 0; head <= count; head++) {
       final t = (head + start) / count;
       // Carry a departing tail past the phase wrap, instead of making

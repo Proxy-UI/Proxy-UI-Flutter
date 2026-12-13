@@ -281,7 +281,12 @@ void main() {
               .first,
         );
       }
-      await tap(find.byTooltip('Move up').last);
+      await tap(find.byKey(const Key('route-rank-1')));
+      await tap(
+        find.byWidgetPredicate(
+          (item) => item is CheckedPopupMenuItem<int> && item.value == 0,
+        ),
+      );
       await tap(find.text('Save'));
       final graph = service.graphs.values.single;
       expect(graph['name'], '工作');

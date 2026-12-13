@@ -39,11 +39,15 @@ class GalaxyCanvas extends StatefulWidget {
     this.inset = EdgeInsets.zero,
     this.showUpstream = true,
     this.routes = const [],
+    this.hubs = const [],
+    this.onHub,
   });
 
   final GalaxyScene scene;
   final bool showUpstream;
   final List<GalaxyRoute> routes;
+  final List<GalaxyHub> hubs;
+  final ValueChanged<String>? onHub;
 
   /// The part of the canvas covered by controls floating over it.
   final EdgeInsets inset;
@@ -98,7 +102,11 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _view.still = MediaQuery.disableAnimationsOf(context);
+    final still = MediaQuery.disableAnimationsOf(context);
+    if (still != _view.still) {
+      _view.still = still;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _wake());
+    }
     _view.expireTransitions();
     _syncActivity();
   }
@@ -123,6 +131,7 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
       _wake();
     } else {
       _stopFrames();
+      _view.camera.lookAt(null, _canvas);
       _geometry.dispose();
       _last = Duration.zero;
       FlagAtlas.instance.removeListener(_wake);
@@ -205,6 +214,7 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
   /// Draw frames again: something moved, changed or was asked for.
   void _wake() {
     if (!mounted || !_enabled) return;
+    if (_view.still) _view.camera.skipMotion();
     if (_frameTicker.isActive) return;
     _view.tick();
     if (!_needsFrames) return;
@@ -269,27 +279,40 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
   }
 
   void _reset() {
-    _view.camera.spin = 0;
     widget.onSelect(null);
-    _view.camera.overview();
+    _view.camera.reset();
     _touch();
   }
 
   void _tap(Offset point) {
     _focus.requestFocus();
-    widget.onSelect(_view.hitAt(point)?.id);
+    final hit = _view.hitAt(point);
+    if (hit?.graphId case final id?) {
+      widget.onHub?.call(id);
+    } else {
+      widget.onSelect(hit?.id);
+    }
   }
 
-  void _hover(Offset point) {
-    final id = _view.hitAt(point)?.id;
-    if (id != _view.hovered) {
+  void _hover(Offset? point) {
+    final id = point == null ? null : _view.hitAt(point)?.id;
+    final changed = id != _view.hovered;
+    if (changed) {
       setState(() => _view.hovered = id);
-      _wake();
     }
+    if (!_view.still && _view.selected == null) {
+      if (id == null) {
+        _view.camera.lookAt(point, _canvas);
+      } else {
+        _view.camera.hold();
+      }
+    }
+    if (changed || !_view.camera.settled) _wake();
   }
 
   List<String> get _order => [
     homeId,
+    for (final hub in widget.hubs) 'graph:${hub.id}',
     for (final system in _view.scene.systems) ...[
       system.id,
       for (final planet in system.planets) planet.id,
@@ -316,7 +339,15 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
       mark(order[(at - 1 + order.length) % order.length]);
     } else if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.space) {
-      widget.onSelect(_view.focused ?? order.first);
+      final id = _view.focused;
+      final hub = widget.hubs
+          .where((hub) => 'graph:${hub.id}' == id)
+          .firstOrNull;
+      if (hub != null) {
+        widget.onHub?.call(hub.id);
+      } else {
+        widget.onSelect(at < 0 ? order.first : id);
+      }
     } else if (key == LogicalKeyboardKey.escape && _view.selected != null) {
       widget.onSelect(null);
     } else if (key == LogicalKeyboardKey.equal ||
@@ -335,11 +366,6 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final still = MediaQuery.disableAnimationsOf(context);
-    if (still != _view.still) {
-      _view.still = still;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _wake());
-    }
     final palette = GalaxyPalette(
       scheme: theme.colorScheme,
       status: StatusColors.of(context),
@@ -399,11 +425,7 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
                       ? SystemMouseCursors.grab
                       : SystemMouseCursors.click,
                   onHover: (event) => _hover(event.localPosition),
-                  onExit: (_) {
-                    if (_view.hovered == null) return;
-                    setState(() => _view.hovered = null);
-                    _wake();
-                  },
+                  onExit: (_) => _hover(null),
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -418,8 +440,12 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
                           ),
                         ),
                       ),
-                      if (widget.routes.isNotEmpty)
-                        GalaxyFlows(routes: widget.routes, view: _view),
+                      GalaxyFlows(
+                        routes: widget.routes,
+                        hubs: widget.hubs,
+                        showUpstream: widget.showUpstream,
+                        view: _view,
+                      ),
                       RepaintBoundary(
                         key: const Key('galaxy-foreground'),
                         child: CustomPaint(
@@ -431,7 +457,7 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
                             palette: palette,
                             text: widget.text,
                             labels: _labels,
-                            hasRoutes: widget.routes.isNotEmpty,
+                            hubs: widget.hubs,
                             planets: _planets,
                             geometry: _geometry,
                           ),

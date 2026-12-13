@@ -96,10 +96,10 @@ class _GraphEditorState extends State<GraphEditor> {
     });
   }
 
-  void _move(int index, int delta) {
+  void _move(int index, int rank) {
     setState(() {
       final node = _chain.removeAt(index);
-      _chain.insert(index + delta, node);
+      _chain.insert(rank, node);
     });
   }
 
@@ -239,12 +239,10 @@ class _GraphEditorState extends State<GraphEditor> {
                 node: node,
                 state: widget.state,
                 compact: compact,
-                title: i == 0 ? s.routePrimary : s.routeBackup(i),
+                rank: i,
+                count: _chain.length,
                 onTap: _busy ? null : () => _pick(i),
-                up: _busy || i == 0 ? null : () => _move(i, -1),
-                down: _busy || i == _chain.length - 1
-                    ? null
-                    : () => _move(i, 1),
+                onRank: _busy ? null : (rank) => _move(i, rank),
                 remove: _busy ? null : () => setState(() => _chain.removeAt(i)),
               ),
             ],
@@ -334,22 +332,26 @@ class _HopEditor extends StatelessWidget {
     required this.node,
     required this.state,
     required this.compact,
-    required this.title,
+    required this.rank,
+    required this.count,
     required this.onTap,
-    required this.up,
-    required this.down,
+    required this.onRank,
     required this.remove,
   });
   final NodeTarget node;
   final ProxyState state;
   final bool compact;
-  final String title;
-  final VoidCallback? onTap, up, down, remove;
+  final int rank, count;
+  final VoidCallback? onTap, remove;
+  final ValueChanged<int>? onRank;
 
   @override
   Widget build(BuildContext context) {
     final s = context.l10n;
     final theme = Theme.of(context);
+    String labelFor(int index) =>
+        index == 0 ? s.routePrimary : s.routeBackup(index);
+    final title = labelFor(rank);
     final stale = state.nodes.isNotEmpty && pinNode(state, node) == null;
     final label = InkWell(
       onTap: onTap,
@@ -365,7 +367,7 @@ class _HopEditor extends StatelessWidget {
                     '${node.endpoint.transport.label} · ${node.endpoint.address}',
               ),
             ),
-            const Icon(Icons.expand_more, size: 20),
+            const Icon(Icons.edit_outlined, size: 17),
           ],
         ),
       ),
@@ -373,18 +375,22 @@ class _HopEditor extends StatelessWidget {
     final actions = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
-          onPressed: up,
-          tooltip: s.routeMoveUp,
-          icon: const Icon(Icons.arrow_upward, size: 18),
-          visualDensity: VisualDensity.compact,
-        ),
-        IconButton(
-          onPressed: down,
-          tooltip: s.routeMoveDown,
-          icon: const Icon(Icons.arrow_downward, size: 18),
-          visualDensity: VisualDensity.compact,
-        ),
+        if (count > 1)
+          PopupMenuButton<int>(
+            key: ValueKey('route-rank-$rank'),
+            tooltip: s.routeSetPriority,
+            icon: const Icon(Icons.format_list_numbered_rounded, size: 20),
+            enabled: onRank != null,
+            onSelected: onRank,
+            itemBuilder: (context) => [
+              for (var i = 0; i < count; i++)
+                CheckedPopupMenuItem(
+                  value: i,
+                  checked: rank == i,
+                  child: Text(labelFor(i)),
+                ),
+            ],
+          ),
         IconButton(
           onPressed: remove,
           tooltip: s.routeRemoveHop,

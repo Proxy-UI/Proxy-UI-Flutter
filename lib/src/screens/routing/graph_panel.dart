@@ -494,7 +494,11 @@ class _ExitSummary extends StatelessWidget {
       child: Row(
         children: [
           Icon(
-            next == 0 ? Icons.route_outlined : Icons.swap_horiz,
+            next < 0
+                ? Icons.cloud_off
+                : next == 0
+                ? Icons.route_outlined
+                : Icons.hub_outlined,
             size: 18,
             color: next == 0 ? scheme.primary : scheme.error,
           ),

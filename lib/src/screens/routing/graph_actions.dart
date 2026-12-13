@@ -22,7 +22,7 @@ class ResumeGraphs extends StatelessWidget {
       store.setGraphsPaused(false),
       success: s.routeResumed,
     );
-    const icon = Icon(Icons.play_arrow_rounded, size: 18);
+    const icon = Icon(Icons.account_tree_outlined, size: 18);
     return compact
         ? IconButton(
             tooltip: s.routeResumeGraphs,
@@ -119,7 +119,7 @@ class PromoteNode extends StatelessWidget {
                         ),
                         trailing: full
                             ? null
-                            : const Icon(Icons.vertical_align_top_rounded),
+                            : const Icon(Icons.push_pin_outlined),
                         enabled: !full && !store.isBusy,
                         onTap: () => Navigator.pop(dialog, (
                           id: graph.id,
@@ -180,7 +180,7 @@ class PromoteNode extends StatelessWidget {
   @override
   Widget build(BuildContext context) => OutlinedButton.icon(
     key: const Key('promote-route-node'),
-    icon: const Icon(Icons.vertical_align_top_rounded, size: 18),
+    icon: const Icon(Icons.push_pin_outlined, size: 18),
     onPressed: enabled ? () => _choose(context) : null,
     label: Text(
       '${context.l10n.routePromote} · ${node.endpoint.transport.label}',

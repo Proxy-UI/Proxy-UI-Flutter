@@ -17,7 +17,6 @@ import '../widgets/node_badges.dart';
 import 'nodes/control_server_dialog.dart';
 import 'nodes/galaxy/routed_galaxy.dart';
 import 'nodes/galaxy/galaxy_model.dart';
-import 'nodes/galaxy/route_galaxy.dart';
 import 'routing/graph_actions.dart';
 import 'routing/pin_info.dart';
 import 'routing/route_details.dart';
@@ -135,7 +134,6 @@ class _GalaxyDashboardState extends State<_GalaxyDashboard> {
   static const double _panelWidth = 360;
   List<GalaxyNode>? _nodes;
   GalaxyScene _scene = GalaxyScene.empty;
-  bool? _overview;
   String? _graphId;
 
   void _syncScene() {
@@ -179,39 +177,12 @@ class _GalaxyDashboardState extends State<_GalaxyDashboard> {
               child: ListenableBuilder(
                 listenable: state.websiteRules,
                 builder: (context, _) {
-                  final hasRoutes = state.websiteRules.traffic.value.hasRoutes;
-                  final overview = _overview ?? state.websiteRules.graphsPaused;
                   final openMap = IconButton(
                     key: const Key('open-node-map'),
                     tooltip: context.l10n.openNodeMap,
-                    onPressed: overview && widget.onExpandGalaxy != null
-                        ? widget.onExpandGalaxy
-                        : () => onOpenNodes(null),
-                    icon: const Icon(Icons.open_in_full),
+                    onPressed: widget.onExpandGalaxy ?? () => onOpenNodes(null),
+                    icon: const Icon(Icons.fullscreen_rounded),
                   );
-                  if (hasRoutes && !overview) {
-                    return TrafficBuilder(
-                      store: state.websiteRules,
-                      builder: (context, traffic) => RouteGalaxy(
-                        state: state,
-                        traffic: traffic,
-                        onSelect: onOpenNodes,
-                        inset: const EdgeInsets.only(left: _panelWidth + 24),
-                        navigation: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            TextButton.icon(
-                              key: const Key('show-all-nodes'),
-                              onPressed: () => setState(() => _overview = true),
-                              icon: const Icon(Icons.blur_circular, size: 18),
-                              label: Text(context.l10n.routeOverview),
-                            ),
-                            openMap,
-                          ],
-                        ),
-                      ),
-                    );
-                  }
                   _syncScene();
                   final scene = _scene;
                   return Stack(
@@ -253,16 +224,6 @@ class _GalaxyDashboardState extends State<_GalaxyDashboard> {
                                 ),
                               ),
                             ),
-                            if (hasRoutes)
-                              TextButton.icon(
-                                onPressed: () =>
-                                    setState(() => _overview = false),
-                                icon: const Icon(
-                                  Icons.account_tree_outlined,
-                                  size: 18,
-                                ),
-                                label: Text(context.l10n.routeLiveMap),
-                              ),
                             openMap,
                           ],
                         ),
@@ -818,7 +779,11 @@ class _RouteRow extends StatelessWidget {
           : s.routeMoreNodes(place, destinations),
       detail: trafficLabel(s, traffic, traffic.total),
       trailing: [
-        Icon(Icons.chevron_right, color: theme.colorScheme.onSurfaceVariant),
+        Icon(
+          Icons.my_location_outlined,
+          size: 18,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
       ],
     );
   }
@@ -867,7 +832,8 @@ class _CurrentNodeRow extends StatelessWidget {
             overQuic: carrier == UpstreamTransport.quic,
           ),
         Icon(
-          Icons.chevron_right,
+          Icons.my_location_outlined,
+          size: 18,
           color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ],
@@ -1068,10 +1034,10 @@ class _TunDnsQuickSwitcher extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 2),
+                  const SizedBox(width: 6),
                   Icon(
-                    Icons.arrow_drop_down,
-                    size: 16,
+                    Icons.tune_rounded,
+                    size: 13,
                     color: scheme.onSurfaceVariant,
                   ),
                 ],
@@ -1264,7 +1230,7 @@ class _NodeMapButton extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+              Icon(Icons.public_outlined, color: scheme.onSurfaceVariant),
             ],
           ),
         ),

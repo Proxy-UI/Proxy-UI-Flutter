@@ -127,7 +127,7 @@ class ProbeScheduler extends StatelessWidget {
                       ),
               ),
               FilledButton.icon(
-                icon: const Icon(Icons.play_arrow_outlined, size: 19),
+                icon: const Icon(Icons.radar_rounded, size: 19),
                 label: Text(s.routeProbe),
                 onPressed: store.isBusy || nodes.isEmpty
                     ? null
@@ -181,7 +181,7 @@ class ProbeScheduler extends StatelessWidget {
                       ),
                       FilledButton.tonalIcon(
                         icon: Icon(
-                          policy.enabled ? Icons.pause : Icons.play_arrow,
+                          policy.enabled ? Icons.pause : Icons.schedule_rounded,
                           size: 17,
                         ),
                         label: Text(
@@ -312,10 +312,10 @@ class _Columns extends StatelessWidget {
     required this.graphs,
     required this.last,
     required this.next,
-    this.arrow = false,
+    this.details = false,
   });
   final Widget node, graphs, last, next;
-  final bool arrow;
+  final bool details;
   @override
   Widget build(BuildContext context) => Row(
     children: [
@@ -328,7 +328,7 @@ class _Columns extends StatelessWidget {
       Expanded(flex: 3, child: next),
       SizedBox(
         width: 24,
-        child: arrow ? const Icon(Icons.chevron_right, size: 18) : null,
+        child: details ? const Icon(Icons.info_outline, size: 18) : null,
       ),
     ],
   );
@@ -454,7 +454,7 @@ class _HealthRow extends StatelessWidget {
               Row(
                 children: [
                   Expanded(child: label),
-                  const Icon(Icons.chevron_right, size: 18),
+                  const Icon(Icons.info_outline, size: 18),
                 ],
               ),
               const SizedBox(height: 6),
@@ -485,7 +485,7 @@ class _HealthRow extends StatelessWidget {
         : _Columns(
             node: label,
             graphs: namesText,
-            arrow: true,
+            details: true,
             last: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

@@ -24,7 +24,6 @@
   "routeLocate": "Locate on the galaxy",
   "routePinMissing": "This saved endpoint is missing from the catalogue.",
   "routeLiveMap": "Route flow",
-  "routeOverview": "All nodes",
   "routeCompactStats": "{count} · {open} open",
   "@routeCompactStats": {
     "placeholders": {
@@ -56,7 +55,7 @@
   },
   "routeWaiting": "Waiting for a connection",
   "routeStatsUnavailable": "Live counts unavailable",
-  "routeStatsHint": "Line width and planet size show successful routes in the past 60 seconds. Light flows along open and newly selected paths. Rings mark open connections. Faint lines show recent exits and dotted lines show standby paths.",
+  "routeStatsHint": "Light travels from this device through a graph to open or newly selected exits. Rings mark open connections. Faint lines show recent exits and dotted lines show standby paths. Counts cover the last 60 seconds.",
   "routeDetails": "Route details",
   "routeBaseServer": "Standard upstream",
   "routeDefaultName": "Default · {name}",
@@ -89,8 +88,6 @@
     }
   },
   "routeMapAll": "All routes",
-  "routeMapPrevious": "Previous paths",
-  "routeMapNext": "Next paths",
   "routeConfigHint": "Server changes keep the default graph and website rules in effect.",
   "routeGraphs": "Route graphs",
   "routeGraph": "Graph",
@@ -122,8 +119,7 @@
   "routeRemoveHop": "Remove node",
   "routePick": "Choose node and transport",
   "routeSearch": "Search nodes",
-  "routeMoveUp": "Move up",
-  "routeMoveDown": "Move down",
+  "routeSetPriority": "Set priority",
   "routeTimeout": "Timeout per node",
   "routePrimary": "Preferred",
   "routeBackup": "Backup {index}",

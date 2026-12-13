@@ -16,6 +16,7 @@ import '../../../widgets/planet_glyph.dart';
 import 'flag_atlas.dart';
 import 'galaxy_backdrop.dart';
 import 'galaxy_camera.dart';
+import 'galaxy_flows.dart';
 import 'galaxy_geometry.dart';
 import 'galaxy_model.dart';
 import 'galaxy_view.dart';
@@ -95,7 +96,12 @@ class LabelCache {
     });
   }
 
-  TextPainter of(String key, InlineSpan Function() span) {
+  TextPainter of(
+    String key,
+    InlineSpan Function() span, {
+    double width = 240,
+    int lines = 2,
+  }) {
     _used.add(key);
     final cached = _painters[key];
     if (cached != null) return cached;
@@ -103,9 +109,9 @@ class LabelCache {
       text: span(),
       textDirection: TextDirection.ltr,
       textAlign: TextAlign.center,
-      maxLines: 2,
+      maxLines: lines,
       ellipsis: '…',
-    )..layout(maxWidth: 240);
+    )..layout(maxWidth: width);
   }
 
   void dispose() {
@@ -162,8 +168,8 @@ class GalaxySky extends CustomPainter {
     starfield.paint(
       canvas,
       size,
-      camera.yaw,
-      camera.tilt,
+      camera.heading,
+      camera.elevation,
       view.time,
       dark: palette.dark,
       still: view.still,
@@ -180,7 +186,7 @@ class GalaxySky extends CustomPainter {
 class GalaxyPainter extends CustomPainter {
   GalaxyPainter({
     this.showUpstream = true,
-    this.hasRoutes = false,
+    this.hubs = const [],
     required this.view,
     required this.palette,
     required this.text,
@@ -190,7 +196,8 @@ class GalaxyPainter extends CustomPainter {
   }) : super(repaint: view);
 
   final bool showUpstream;
-  final bool hasRoutes;
+  final List<GalaxyHub> hubs;
+  bool get hasRoutes => hubs.isNotEmpty;
   final GalaxyView view;
   final GalaxyPalette palette;
   final GalaxyText text;
@@ -216,22 +223,27 @@ class GalaxyPainter extends CustomPainter {
     final frame = _Frame(this, canvas, projection, size);
     planets.begin(canvas, ratio: palette.ratio);
     frame.plane();
-    final ordered = [
+    // The satellites, the local device and country systems occlude each
+    // other in the same order as their projected hit targets.
+    final ordered = <({CountrySystem? system, GalaxyHub? hub, Projected at})>[
       for (final system in view.scene.systems)
-        if (projection.at(system.position) case final core?) (system, core),
-    ]..sort((a, b) => b.$2.depth.compareTo(a.$2.depth));
-    final home = projection.at(Vec3.zero);
-    var homeDrawn = false;
-    for (final (system, core) in ordered) {
-      // The home star takes its turn in depth order like any other.
-      if (!homeDrawn && home != null && core.depth < home.depth) {
-        frame.home(home);
-        homeDrawn = true;
+        if (projection.at(system.position) case final at?)
+          (system: system, hub: null, at: at),
+      for (final hub in hubs)
+        if (projection.at(hubPositions[hub.slot]) case final at?)
+          (system: null, hub: hub, at: at),
+      if (projection.at(Vec3.zero) case final at?)
+        (system: null, hub: null, at: at),
+    ]..sort((a, b) => b.at.depth.compareTo(a.at.depth));
+    for (final body in ordered) {
+      if (body.system case final system?) {
+        frame.system(system, body.at);
+      } else if (body.hub case final hub?) {
+        frame.hub(hub, body.at);
+      } else {
+        frame.home(body.at);
       }
-      frame.system(system, core);
     }
-    if (!homeDrawn && home != null) frame.home(home);
-    if (showUpstream) frame.link();
     frame.ghosts();
     frame.labels();
     planets.end();
@@ -243,7 +255,16 @@ class GalaxyPainter extends CustomPainter {
   @override
   bool shouldRepaint(GalaxyPainter old) =>
       old.showUpstream != showUpstream ||
-      old.hasRoutes != hasRoutes ||
+      old.hubs.length != hubs.length ||
+      hubs.indexed.any((pair) {
+        final (i, hub) = pair;
+        final prev = old.hubs[i];
+        return hub.id != prev.id ||
+            hub.color != prev.color ||
+            hub.name != prev.name ||
+            hub.active != prev.active ||
+            hub.slot != prev.slot;
+      }) ||
       old.view != view ||
       !old.palette.same(palette) ||
       old.text != text;
@@ -251,7 +272,17 @@ class GalaxyPainter extends CustomPainter {
 
 /// A label waiting for a place.
 class _Label {
-  _Label(this.id, this.anchor, this.gap, this.rank, this.painter);
+  _Label(
+    this.id,
+    this.anchor,
+    this.gap,
+    this.rank,
+    this.painter, {
+    this.hub,
+    this.tint,
+  });
+  final Hit? hub;
+  final Color? tint;
 
   final String id;
   final Offset anchor;
@@ -391,7 +422,7 @@ class _Frame {
         homeId,
         c,
         radius + 8,
-        emphasis ? 4 : 2.8,
+        emphasis ? 4 : 3.8,
         _text('home|$emphasis', () => _strongSpan(painter.text.home)),
       ),
     );
@@ -474,7 +505,7 @@ class _Frame {
         ? 1.0
         : 1 + 0.03 * math.sin(view.time * 0.8 + system.position.x);
     final radius =
-        ((system.unknown ? 0.17 : 0.22) * core.scale).clamp(5.0, 30.0) * breath;
+        ((system.unknown ? 0.17 : 0.22) * core.scale).clamp(6.0, 30.0) * breath;
     final c = core.point;
     final available = system.available;
     final glow = system.unknown
@@ -556,7 +587,10 @@ class _Frame {
     final name = system.unknown
         ? painter.text.unlocated
         : painter.text.countryName(system.code);
-    final stats = painter.text.countryStats(system.planets.length, available);
+    final compact = size.width < 600 || size.height < 550;
+    final stats = compact && !emphasis
+        ? null
+        : painter.text.countryStats(system.planets.length, available);
     pending.add(
       _Label(
         system.id,
@@ -568,13 +602,14 @@ class _Frame {
           () => TextSpan(
             children: [
               _strongSpan(name),
-              TextSpan(
-                text: '\n$stats',
-                style: _baseStyle().copyWith(
-                  fontSize: 10.5,
-                  color: palette.ink.withValues(alpha: dark ? 0.6 : 0.58),
+              if (stats != null)
+                TextSpan(
+                  text: '\n$stats',
+                  style: _baseStyle().copyWith(
+                    fontSize: 10.5,
+                    color: palette.ink.withValues(alpha: dark ? 0.6 : 0.58),
+                  ),
                 ),
-              ),
             ],
           ),
         ),
@@ -779,95 +814,49 @@ class _Frame {
     }
   }
 
-  /// The connection from this device to the node it goes through: an arc
-  /// of light, with particles flowing out along it.
-  void link() {
-    final current = view.scene.current;
-    if (current == null) return;
-    final from = Vec3.zero;
-    final to =
-        current.system.position + current.planet.offsetAt(view.orbitTime);
-    if (view.migrations.containsKey(current.planet.id)) return;
-    final rise = (to - from).length * 0.32 + 0.4;
-    final control = from.lerp(to, 0.5) + Vec3(0, rise, 0);
-    Vec3 at(double t) =>
-        from * ((1 - t) * (1 - t)) + control * (2 * (1 - t) * t) + to * (t * t);
-    final lines = GalaxyLines(40);
-    final path = Path();
-    var previous = at(0);
-    var visible = false;
-    for (var i = 1; i <= 40; i++) {
-      final next = at(i / 40);
-      final segment = clipWorldLine(
-        previous,
-        next,
-        projection,
-        (Offset.zero & size).inflate(8),
-      );
-      previous = next;
-      if (segment == null) continue;
-      visible = true;
-      path.moveTo(segment.start.dx, segment.start.dy);
-      path.lineTo(segment.end.dx, segment.end.dy);
-      lines.add(
-        segment.start.dx,
-        segment.start.dy,
-        segment.end.dx,
-        segment.end.dy,
-      );
-    }
-    if (!visible) return;
-    final light = palette.signal;
-    final bounds = path.getBounds().inflate(1);
-    final dim =
-        view.selected == null ||
-            view.selected == homeId ||
-            view.selected == current.planet.id ||
-            view.selected == current.system.id
-        ? 1.0
-        : 0.35;
-    if (!view.scene.connected) {
-      // Configured but stopped: a faint dashed course, nothing flowing.
-      final dash = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
-        ..strokeCap = StrokeCap.round
-        ..color = light.withValues(alpha: (dark ? 0.4 : 0.35) * dim);
-      lines.draw(canvas, dash, dashed: true);
-      return;
-    }
-    canvas.drawPath(
-      path,
+  /// A ring distinguishes a graph from a country or endpoint. It shares
+  /// the same projection, hit testing and label placement as the planets.
+  void hub(GalaxyHub hub, Projected core) {
+    final c = core.point;
+    if (!_visible(c, 56)) return;
+    final id = 'graph:${hub.id}';
+    final color = hub.color;
+    final radius = hubRadius(core);
+    final hover = _emphasized(id);
+    _glow(
+      c,
+      radius * 3.6,
+      radius * 1.6,
+      color.withValues(alpha: hover ? .42 : .22),
+    );
+    paintSphere(planets, c, radius, color, dark: dark, glow: 0);
+    canvas.drawCircle(
+      c,
+      radius + 3,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 4
-        ..strokeCap = StrokeCap.round
-        ..color = light.withValues(alpha: (dark ? 0.12 : 0.08) * dim),
+        ..strokeWidth = hover ? 2 : 1.2
+        ..color = color.withValues(alpha: hub.active ? .95 : .6),
     );
-    canvas.drawPath(
-      path,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6
-        ..strokeCap = StrokeCap.round
-        ..shader = LinearGradient(
-          colors: [
-            light.withValues(alpha: (dark ? 0.75 : 0.6) * dim),
-            light.withValues(alpha: (dark ? 0.3 : 0.25) * dim),
-          ],
-        ).createShader(bounds),
+    final hit = Hit(id, c, radius + 5, core.depth, graphId: hub.id);
+    hits.add(hit);
+    obstacles.add(Rect.fromCircle(center: c, radius: radius + 3));
+    pending.add(
+      _Label(
+        id,
+        c,
+        radius + 9,
+        hover ? 5 : 3.65,
+        painter.labels.of(
+          'graph|$dark|${hub.name}',
+          () => _strongSpan(hub.name),
+          width: 90,
+          lines: 1,
+        ),
+        hub: hit,
+        tint: color,
+      ),
     );
-    for (var k = 0; k < 4; k++) {
-      final t = view.still ? (k + 1) / 5 : (view.time * 0.25 + k / 4) % 1.0;
-      final p = projection.at(at(t));
-      if (p == null || !_visible(p.point, 16)) continue;
-      _glow(
-        p.point,
-        dark ? 2.3 : 1.9,
-        dark ? 2.2 : 1.2,
-        light.withValues(alpha: 0.9 * dim),
-      );
-    }
   }
 
   void ghosts() {
@@ -917,42 +906,72 @@ class _Frame {
   TextPainter _text(String key, InlineSpan Function() span) =>
       painter.labels.of('${dark ? 'd' : 'l'}|$key', span);
 
-  /// Place labels most important first; one that would overlap a placed
-  /// label, or lie over a star, is left out unless it is emphasised.
+  /// Try the other side before hiding a name. Graph names double as
+  /// touch targets and take priority over secondary node addresses.
   void labels() {
     pending.sort((a, b) => b.rank.compareTo(a.rank));
     final placed = <Rect>[];
-    var shown = 0;
+    final viewport = Offset.zero & size;
     for (final label in pending) {
       final emphasis = label.rank >= 4;
-      if (shown >= 48 && !emphasis) break;
+      if (placed.length >= 48 && !emphasis) break;
       final text = label.painter;
-      final offset = Offset(
-        label.anchor.dx - text.width / 2,
-        painter.hasRoutes && label.id == homeId
-            ? label.anchor.dy - label.gap - text.height
-            : label.anchor.dy + label.gap,
+      final local = label.id == homeId;
+      final nameplate = label.hub != null;
+      final priority = nameplate || local || emphasis;
+      final dy = label.gap + text.height / 2;
+      final dx = label.gap + text.width / 2;
+      final vertical = Offset(0, local && painter.hasRoutes ? -dy : dy);
+      final outward = Offset(
+        label.anchor.dx > projection.center.dx ? dx : -dx,
+        0,
       );
-      final rect = (offset & text.size).inflate(2);
-      if (rect.right < 0 ||
-          rect.left > size.width ||
-          rect.top > size.height ||
-          rect.bottom < 0) {
-        continue;
+      final candidates = [
+        vertical,
+        if (priority || label.rank >= 2.6) -vertical,
+        if (priority) ...[outward, -outward],
+      ];
+      Rect? box;
+      for (final shift in candidates) {
+        final rect = Rect.fromCenter(
+          center: label.anchor + shift,
+          width: text.width + (nameplate ? 12 : 4),
+          height: text.height + (nameplate ? 7 : 4),
+        );
+        if (!viewport.overlaps(rect)) continue;
+        if (placed.any(rect.overlaps) || obstacles.any(rect.overlaps)) continue;
+        box = rect;
+        break;
       }
-      if (!emphasis &&
-          (placed.any(rect.overlaps) || obstacles.any(rect.overlaps))) {
-        continue;
-      }
-      placed.add(rect);
-      if (painter.hasRoutes && (emphasis || label.id == homeId)) {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(rect.inflate(1.5), const Radius.circular(5)),
-          Paint()..color = palette.scheme.surface.withValues(alpha: .77),
+      if (box == null) {
+        if (!emphasis) continue;
+        box = Rect.fromCenter(
+          center: label.anchor + vertical,
+          width: text.width + 12,
+          height: text.height + 7,
         );
       }
-      text.paint(canvas, offset);
-      shown++;
+      placed.add(box);
+      if (painter.hasRoutes && priority) {
+        final shape = RRect.fromRectAndRadius(box, const Radius.circular(7));
+        final surface = palette.scheme.surface;
+        final tint = label.tint;
+        final fill = tint == null
+            ? surface
+            : Color.alphaBlend(tint.withValues(alpha: .12), surface);
+        canvas.drawRRect(shape, Paint()..color = fill.withValues(alpha: .89));
+        if (tint != null) {
+          canvas.drawRRect(
+            shape,
+            Paint()
+              ..color = tint.withValues(alpha: .56)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1,
+          );
+          label.hub?.nameplate = box;
+        }
+      }
+      text.paint(canvas, box.center - text.size.center(Offset.zero));
     }
   }
 }
