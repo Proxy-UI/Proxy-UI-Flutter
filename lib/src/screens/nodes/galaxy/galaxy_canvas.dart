@@ -74,17 +74,17 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
   final FocusNode _focus = FocusNode(debugLabel: 'galaxy');
   late final Ticker _frameTicker;
   Duration _last = Duration.zero;
-  double _touched = -6;
+  double _touched = 0;
   bool _foreground = true;
   bool _enabled = false;
-  bool _settled = true;
-  bool _first = true;
   double _pinch = 1;
   double _fittedReach = 0;
   Size _canvas = Size.zero;
 
-  /// After this long without input the camera glides back to the galaxy.
-  static const _glideAfter = 6.0;
+  // Coalesce consecutive input events without running a clock while a
+  // finger or pointer is held still.
+  bool get _receivingInput =>
+      _frameTicker.isActive && _view.time - _touched < .12;
 
   @override
   void initState() {
@@ -96,7 +96,7 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     _view.selected = widget.selected;
     _view.camera.inset = widget.inset;
-    _view.update(widget.scene, first: true);
+    _view.update(widget.scene);
   }
 
   @override
@@ -105,9 +105,9 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
     final still = MediaQuery.disableAnimationsOf(context);
     if (still != _view.still) {
       _view.still = still;
+      if (still) _stopFrames();
       WidgetsBinding.instance.addPostFrameCallback((_) => _wake());
     }
-    _view.expireTransitions();
     _syncActivity();
   }
 
@@ -131,9 +131,7 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
       _wake();
     } else {
       _stopFrames();
-      _view.camera.lookAt(null, _canvas);
       _geometry.dispose();
-      _last = Duration.zero;
       FlagAtlas.instance.removeListener(_wake);
       _labels.dispose();
     }
@@ -148,20 +146,25 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
     }
     if (old.text != widget.text) _labels.dispose();
     if (!identical(old.scene, widget.scene)) {
-      _view.update(widget.scene, first: _first && widget.scene.isEmpty);
+      _view.update(widget.scene, animate: _receivingInput);
       final reach = widget.scene.reach;
-      if ((reach - _fittedReach).abs() > 0.5) _refit(entrance: _first);
+      if ((reach - _fittedReach).abs() > 0.5) _refit();
       _wake();
     }
     if (old.inset != widget.inset) {
       _view.camera.inset = widget.inset;
-      _refit(entrance: false);
+      _refit();
+      _wake();
     }
-    if (old.selected != widget.selected ||
-        (old.scene.isEmpty &&
-            !widget.scene.isEmpty &&
-            widget.selected != null)) {
+    if (old.selected != widget.selected) {
       _focusOn(widget.selected);
+    } else if (old.scene != widget.scene && widget.selected != null) {
+      // A late catalogue or a country lookup can move the inspected node.
+      final at = _view.positionOf(widget.selected!);
+      if (at != null) {
+        _view.camera.goalTarget = at;
+        if (!_frameTicker.isActive) _view.camera.skipMotion();
+      }
     }
   }
 
@@ -182,94 +185,82 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
     super.dispose();
   }
 
-  bool get _ambient => !_view.still && _view.time - _touched < _glideAfter;
-
-  bool get _needsFrames => _ambient || !_view.camera.settled || _view.busy;
-
   void _onTick(Duration elapsed) {
     if (!_enabled) return;
     final seconds = (elapsed - _last).inMicroseconds / 1e6;
     final dt = seconds.clamp(0.0, 0.05);
     _last = elapsed;
+    _view.time += seconds;
     final camera = _view.camera;
-    final idle = !_ambient;
-    if (idle && !_settled && _view.selected == null) {
-      camera.overview();
-      _settled = true;
-    }
     if (_view.selected case final id?) {
       final at = _view.positionOf(id);
       if (at != null) camera.goalTarget = at;
+    } else if (_receivingInput) {
+      _view.motionTime += dt;
     }
-    camera.step(dt, drifting: _ambient && _view.selected == null);
-    // Slow rasterization must not stretch a six-second interaction into a
-    // much longer animation. Only camera integration needs a bounded step.
-    _view.time += seconds;
-    if (_ambient) _view.motionTime += dt;
+    camera.step(dt);
     _view.expireTransitions();
     _view.tick();
-    if (!_needsFrames) _stopFrames();
+    if (!_receivingInput && camera.settled && !_view.busy) {
+      _frameTicker.stop();
+    }
   }
 
-  /// Draw frames again: something moved, changed or was asked for.
+  /// Asset completion, metadata and visibility changes draw once. Only a
+  /// gesture or a focus command can start the interaction ticker.
   void _wake() {
-    if (!mounted || !_enabled) return;
-    if (_view.still) _view.camera.skipMotion();
-    if (_frameTicker.isActive) return;
-    _view.tick();
-    if (!_needsFrames) return;
-    _last = Duration.zero;
-    // Follow display vsync during interaction; stop requesting engine frames
-    // entirely once the finite animation settles or the view is hidden.
-    _frameTicker.start();
+    if (mounted && _enabled && !_frameTicker.isActive) _view.tick();
   }
 
   void _stopFrames() {
     _frameTicker.stop();
+    _view.clearTransitions();
+    _view.camera.skipMotion();
   }
 
   void _touch() {
+    if (!_enabled || _view.still) {
+      _view.camera.skipMotion();
+      _wake();
+      return;
+    }
     _touched = _view.time;
-    _settled = false;
-    _wake();
+    if (_frameTicker.isActive) return;
+    _last = Duration.zero;
+    _frameTicker.start();
   }
 
-  void _refit({required bool entrance}) {
+  void _refit() {
     final scene = _view.scene;
     _fittedReach = scene.reach;
     final camera = _view.camera
       ..home = scene.isEmpty ? Vec3.zero : scene.center
       ..fit(scene.isEmpty ? 6.0 : scene.radius, _canvas);
-    if (entrance) {
-      // The galaxy arrives from a little further out.
-      camera
-        ..overview()
-        ..target = camera.home
-        ..distance = camera.fitDistance * 1.4;
-      if (widget.selected != null) _focusOn(widget.selected);
-    } else if (_view.selected == null) {
+    if (_view.selected == null) {
       camera.overview();
+    } else if (!_frameTicker.isActive) {
+      _frameSelection(_view.selected);
     }
-    _wake();
+    if (!_frameTicker.isActive) camera.skipMotion();
+  }
+
+  void _frameSelection(String? id) {
+    final camera = _view.camera;
+    if (id == null) {
+      camera.overview();
+    } else if (id == homeId) {
+      camera.focus(Vec3.zero, camera.fitDistance * 0.55);
+    } else {
+      final at = _view.positionOf(id);
+      if (at == null) return;
+      final system = _view.scene.systemOf(id);
+      camera.focus(at, system != null ? 3.6 + system.extent * 3.4 : 3.0);
+    }
   }
 
   void _focusOn(String? id) {
     _view.selected = id;
-    final camera = _view.camera;
-    if (id == null) {
-      camera.overview();
-      _touch();
-      return;
-    }
-    if (id == homeId) {
-      camera.focus(Vec3.zero, camera.fitDistance * 0.55);
-      _touch();
-      return;
-    }
-    final system = _view.scene.systemOf(id);
-    final at = _view.positionOf(id);
-    if (at == null) return;
-    camera.focus(at, system != null ? 3.6 + system.extent * 3.4 : 3.0);
+    _frameSelection(id);
     _touch();
   }
 
@@ -307,7 +298,11 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
         _view.camera.hold();
       }
     }
-    if (changed || !_view.camera.settled) _wake();
+    if (!_view.camera.settled) {
+      _touch();
+    } else if (changed) {
+      _wake();
+    }
   }
 
   List<String> get _order => [
@@ -378,11 +373,7 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
         final canvas = constraints.biggest;
         if (canvas != _canvas) {
           _canvas = canvas;
-          final entrance = _first;
-          _first = false;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _refit(entrance: entrance);
-          });
+          _refit();
         }
         return Semantics(
           label: widget.semanticLabel,
@@ -416,7 +407,10 @@ class _GalaxyCanvasState extends State<GalaxyCanvas>
                 },
                 onScaleEnd: (details) {
                   _view.camera.spin =
-                      -details.velocity.pixelsPerSecond.dx * 0.004;
+                      (-details.velocity.pixelsPerSecond.dx * 0.004).clamp(
+                        -8.0,
+                        8.0,
+                      );
                   _touch();
                 },
                 onTapUp: (details) => _tap(details.localPosition),

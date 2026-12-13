@@ -65,7 +65,7 @@ typedef GalaxyRoute = ({
 typedef _Destination = ({CountrySystem system, NodePlanet planet});
 
 /// A link ends at either a planet or its graph's satellite. The ordinary
-/// upstream shares the same renderer and clock, without an intermediate hop.
+/// upstream shares the same renderer, without an intermediate hop.
 typedef _Link = ({
   GalaxyHub? hub,
   _Destination? destination,
@@ -132,31 +132,14 @@ class GalaxyFlows extends StatelessWidget {
         ),
     ];
     if (links.isEmpty) return const SizedBox.shrink();
-    final moving =
-        !MediaQuery.disableAnimationsOf(context) &&
-        links.any((link) => link.flowing);
-    final tracks = _Tracks(view, links, scheme.brightness == Brightness.dark);
     return IgnorePointer(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          RepaintBoundary(
-            child: CustomPaint(
-              key: const Key('galaxy-routes'),
-              painter: _Courses(tracks, moving),
-            ),
+      child: RepaintBoundary(
+        child: CustomPaint(
+          key: const Key('galaxy-routes'),
+          painter: _Courses(
+            _Tracks(view, links, scheme.brightness == Brightness.dark),
           ),
-          if (moving)
-            LayoutBuilder(
-              builder: (context, bounds) => FlowMotion(
-                camera: view,
-                visible: () => tracks
-                    .projected(bounds.biggest)
-                    .any((arc) => arc.curve != null && arc.trail != null),
-                painter: (phase) => GalaxyCurrents._(tracks, phase),
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }
@@ -170,31 +153,29 @@ typedef _Arc = ({
   FlowTrail? trail,
 });
 
-/// The camera and the stream clock run independently. Both paint layers
-/// share one projection per camera step, including near-plane clipping.
+/// Paths and lights share the same clipped projection and camera frame.
 class _Tracks {
-  _Tracks(this.view, this.links, this.dark);
+  _Tracks(this.view, this.links, this.dark) : still = view.still;
 
   final GalaxyView view;
   final List<_Link> links;
   final bool dark;
+  final bool still;
   final _arcs = <_Arc>[];
-  int _revision = -1;
-  Size? _size;
   late final _trails = [
     for (final (i, link) in links.indexed)
-      link.flowing ? FlowTrail(link.color, dark, i * .37, link.density) : null,
+      link.flowing && !still
+          ? FlowTrail(link.color, dark, i * .37, link.density)
+          : null,
   ];
 
   bool same(_Tracks other) =>
       dark == other.dark &&
+      still == other.still &&
       view == other.view &&
       listEquals(links, other.links);
 
   List<_Arc> projected(Size size) {
-    if (_revision == view.revision && size == _size) return _arcs;
-    _revision = view.revision;
-    _size = size;
     _arcs.clear();
     final camera = view.camera.project(size);
     final bounds = (Offset.zero & size).inflate(12);
@@ -274,9 +255,8 @@ class _Tracks {
 }
 
 class _Courses extends CustomPainter {
-  _Courses(this.tracks, this.moving) : super(repaint: tracks.view);
+  _Courses(this.tracks) : super(repaint: tracks.view);
   final _Tracks tracks;
-  final bool moving;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -284,7 +264,8 @@ class _Courses extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
     final dot = Paint();
-    for (final arc in tracks.projected(size)) {
+    final arcs = tracks.projected(size);
+    for (final arc in arcs) {
       final link = arc.link;
       final color = link.color;
       final alpha = link.active
@@ -318,7 +299,7 @@ class _Courses extends CustomPainter {
           ..color = color.withValues(alpha: alpha * .11),
       );
       paint.strokeWidth = courseWidth;
-      if (moving && link.flowing) {
+      if (arc.trail != null) {
         paint.color = color.withValues(alpha: alpha);
       } else {
         paint.color = Colors.white;
@@ -330,30 +311,17 @@ class _Courses extends CustomPainter {
       canvas.drawPath(curve.path, paint);
       paint.shader = null;
     }
-  }
 
-  @override
-  bool shouldRepaint(_Courses old) =>
-      moving != old.moving || !tracks.same(old.tracks);
-}
-
-class GalaxyCurrents extends CustomPainter {
-  GalaxyCurrents._(this._tracks, this.phase)
-    : super(repaint: Listenable.merge([_tracks.view, phase]));
-
-  final _Tracks _tracks;
-  final ValueListenable<double> phase;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    for (final arc in _tracks.projected(size)) {
+    // The camera owns the only clock. At rest the last lights still
+    // convey direction and density without a periodic timer.
+    final phase = (tracks.view.time / 1.6) % 1;
+    for (final arc in arcs) {
       if (arc.curve case final curve?) {
-        arc.trail?.paint(canvas, curve, phase.value);
+        arc.trail?.paint(canvas, curve, phase);
       }
     }
   }
 
   @override
-  bool shouldRepaint(GalaxyCurrents old) =>
-      phase != old.phase || !_tracks.same(old._tracks);
+  bool shouldRepaint(_Courses old) => !tracks.same(old.tracks);
 }

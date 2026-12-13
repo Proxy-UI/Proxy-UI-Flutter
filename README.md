@@ -72,18 +72,20 @@ You can make a graph the default for unmatched sites. A domain or `*.example.org
 When setup fails, the next eligible node takes over. If all nodes fail the connection stops.
 Existing streams and application data are never replayed. Clear the default to restore the usual upstream and automatic routing policy.
 
-CipherRelay 2.4.0 shows single-node connections and graphs in the same 3D
+CipherRelay shows single-node connections and graphs in the same 3D
 galaxy. Move the pointer over empty space for a gentle change of perspective,
 drag to orbit, and pinch or scroll to zoom. Select a planet to focus on it.
 Close the panel to return to your viewing angle or reset to the initial view.
 
-Follow the moving lights from this device to the named graph and its exits.
-All paths have the same width. More lights indicate more successful selections
-in the last minute. An open stream or a new selection in the current or previous
-two one-second buckets keeps the lights moving. A ring marks open streams.
-Faint lines mark previously used exits and dotted lines show standby paths.
-Reduced motion keeps static paths and counts. The dashboard and node map share
+Starting with 2.4.1, the galaxy opens at rest. Lights follow equal-width
+curves from this device to a named graph and its exits while you move the
+camera. They stop in place as the camera settles. An open connection or a
+traffic update cannot start an animation. The dashboard and node map share
 one traffic sample per second while visible.
+
+Light density reflects successful selections in the last minute. A ring
+marks an open stream. Faint lines mark previously used exits and dotted
+lines show standby paths. Reduced motion keeps static paths and counts.
 
 The bottom bar shows the selected graph’s fallback order. Tap a numbered flag to
 focus its exact TCP or QUIC endpoint. Use **Set priority** in the graph editor
@@ -215,14 +217,13 @@ protocols. Build/stage the matching native library before using this UI change.
 
 - **Low-latency encrypted transport v3 (1.2.19+45)**: Requires native 0.4.33 on the client and every relay/server. The switch encrypts TCP, UDP and control without an extra handshake round trip. Fresh sender salts separate connections/directions; whole-connection replay protection is not promised. Default off retains legacy compatibility. Failures never silently downgrade. Mac App Store Packet Tunnel remains legacy-only.
 - **Connection recovery (1.2.17+43)**: Paired with native 0.4.31, Windows refreshes physical egress for new sessions after network changes. Native handle operations are serialized, cleanup runs off the UI thread, logs are bounded, and connection status is checked independently of logs. See the parent repository's `docs/network-resilience.md` for limits and validation.
-- **Node galaxy**: The node catalogue opens as a 3D map. Each country is a star wearing its flag, placed where the country is on Earth as seen from above the North Pole; its nodes orbit it as planets coloured by their last test (fast, fair, slow, unreachable, untested), and a ring around the star shows the mix. An arc of light runs from this device to the node in use. Drag to orbit, scroll or pinch to zoom, click a star or planet for its addresses, egress IP and latency, and connect or test from the panel. Nodes whose egress has not been located gather in an "Unlocated" cluster and fly to their country once a test finds it. A list view shows the same nodes grouped by country.
+- **Node galaxy**: The node catalogue opens as a 3D map. Each country is a star wearing its flag, placed where the country is on Earth as seen from above the North Pole; its nodes orbit it as planets coloured by their last test (fast, fair, slow, unreachable, untested), and a ring around the star shows the mix. An arc of light runs from this device to the node in use. Drag to orbit, scroll or pinch to zoom, click a star or planet for its addresses, egress IP and latency, and connect or test from the panel. Nodes whose egress has not been located gather in an "Unlocated" cluster and appear in their country once a test locates them. A list view shows the same nodes grouped by country.
 - **Proxy Control**: A power control on the dashboard and in the navigation rail starts and stops the proxy from any page
 
 Windows, macOS, Linux, Android and iOS share the optimized galaxy renderer.
-The phone dashboard does not construct a galaxy scene. The camera follows
-display vsync and rests after the interaction and camera transition finish.
-Live trails have a separate paint layer capped at about 30 frames per second.
-Reduced motion uses static direction markers. Background,
+The phone dashboard does not construct a galaxy scene. Camera and route lights
+share the same display clock during interaction. Idle views request no animation
+frames. Reduced motion uses static direction markers. Background,
 minimized and inactive views stop their animation clocks. Backdrops, flag and
 planet textures are released with visibility, and label layouts with their
 canvas. Native 0.6.5 batches geometry in the independent Rust `galaxy-geometry`

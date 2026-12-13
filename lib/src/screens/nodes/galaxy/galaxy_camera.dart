@@ -113,9 +113,6 @@ class GalaxyCamera {
   static const double defaultYaw = galaxyAzimuth;
   static const double _defaultTilt = .57;
 
-  /// One turn every eight minutes.
-  static const double driftSpeed = math.pi * 2 / 480;
-
   /// The part of the canvas covered by controls floating over it; the
   /// galaxy is framed and centred in what is left.
   EdgeInsets inset = EdgeInsets.zero;
@@ -184,9 +181,9 @@ class GalaxyCamera {
     goalDistance = (goalDistance / factor).clamp(2.4, fitDistance * 1.8);
   }
 
-  /// Advance by [dt] seconds; [drifting] turns the disk slowly.
-  void step(double dt, {required bool drifting}) {
-    final ease = 1 - math.exp(-dt * 5.5);
+  /// Ease toward an explicit input, without drifting at rest.
+  void step(double dt) {
+    final ease = 1 - math.exp(-dt * 10);
     if (_look != _aim) {
       _look = _aim + (_look - _aim) * math.exp(-dt * 11);
       if ((_aim - _look).distanceSquared < 1e-8) _look = _aim;
@@ -200,9 +197,8 @@ class GalaxyCamera {
     distance += (goalDistance - distance) * ease;
     target = target.lerp(goalTarget, ease);
     yaw += spin * dt;
-    spin *= math.exp(-dt * 2.4);
-    if (spin.abs() < 0.002) spin = 0;
-    if (drifting) yaw += driftSpeed * dt;
+    spin *= math.exp(-dt * 9);
+    if (spin.abs() < 0.01) spin = 0;
   }
 
   void skipMotion() {
@@ -214,7 +210,7 @@ class GalaxyCamera {
     target = goalTarget;
   }
 
-  /// Whether it has arrived and nothing turns it (drift aside).
+  /// Whether the last requested movement has finished.
   bool get settled =>
       spin == 0 &&
       _turn == 0 &&

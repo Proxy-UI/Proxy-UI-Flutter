@@ -211,12 +211,6 @@ class GalaxyPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     labels.beginFrame();
-    if (view.still) {
-      view.appeared.clear();
-      view.rippled.clear();
-      view.migrations.clear();
-      view.ghosts.clear();
-    }
     final camera = view.camera;
     final projection = camera.project(size);
     geometry.project(view.scene, projection, size, view: view);

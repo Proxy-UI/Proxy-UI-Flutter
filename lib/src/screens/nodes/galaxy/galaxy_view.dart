@@ -81,12 +81,7 @@ class GalaxyView extends ChangeNotifier {
   /// Bodies drawn in the last frame.
   List<Hit> hits = const [];
 
-  /// Whether anything is animating on its own: entrances, ripples, flights
-  /// or fading ghosts.
-  ///
-  /// A probe in flight is not: it can wait the whole timeout, and drawing at
-  /// display rate for that long rasters the entire window every frame. Its
-  /// ring is drawn still, and starting and answering each ripple instead.
+  /// Only transitions started during an interaction can still be in flight.
   bool get busy =>
       !still &&
       (appeared.isNotEmpty ||
@@ -94,26 +89,34 @@ class GalaxyView extends ChangeNotifier {
           migrations.isNotEmpty ||
           ghosts.isNotEmpty);
 
-  /// Expire transitions even for nodes behind the camera or removed by a
-  /// filter. Their lifetime must not depend on the painter visiting them.
-  void expireTransitions() {
-    appeared.removeWhere((_, since) => still || time - since >= 1.6);
-    rippled.removeWhere((_, since) => still || time - since >= 1.4);
-    migrations.removeWhere(
-      (_, flight) => still || time - flight.since >= Migration.duration,
-    );
-    ghosts.removeWhere((ghost) => still || time - ghost.since >= 1);
+  void clearTransitions() {
+    appeared.clear();
+    rippled.clear();
+    migrations.clear();
+    ghosts.clear();
   }
 
-  int revision = 0;
-  void tick() {
-    revision++;
-    notifyListeners();
+  /// Expire even offscreen nodes, without relying on a paint pass.
+  void expireTransitions() {
+    appeared.removeWhere((_, since) => time - since >= 1.6);
+    rippled.removeWhere((_, since) => time - since >= 1.4);
+    migrations.removeWhere(
+      (_, flight) => time - flight.since >= Migration.duration,
+    );
+    ghosts.removeWhere((ghost) => time - ghost.since >= 1);
   }
+
+  void tick() => notifyListeners();
 
   /// Take [next] as the scene, noting what appeared, changed, moved or left.
-  void update(GalaxyScene next, {required bool first}) {
-    final animate = !first && !still;
+  void update(GalaxyScene next, {bool animate = false}) {
+    // A background probe or catalogue refresh must not wake the scene.
+    // The static path also skips indexing both catalogues for transitions.
+    if (!animate || still) {
+      clearTransitions();
+      scene = next;
+      return;
+    }
     final before =
         <String, ({NodeHealth health, Vec3 at, String system, double size})>{};
     for (final system in scene.systems) {
@@ -131,7 +134,6 @@ class GalaxyView extends ChangeNotifier {
       for (final planet in system.planets) {
         now.add(planet.id);
         final old = before[planet.id];
-        if (!animate) continue;
         if (old == null) {
           appeared[planet.id] = time;
         } else if (old.system != system.id) {
@@ -141,11 +143,9 @@ class GalaxyView extends ChangeNotifier {
         }
       }
     }
-    if (animate) {
-      for (final entry in before.entries) {
-        if (!now.contains(entry.key)) {
-          ghosts.add(Ghost(entry.value.at, entry.value.size, time));
-        }
+    for (final entry in before.entries) {
+      if (!now.contains(entry.key)) {
+        ghosts.add(Ghost(entry.value.at, entry.value.size, time));
       }
     }
     scene = next;

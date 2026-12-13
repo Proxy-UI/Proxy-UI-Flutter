@@ -10,7 +10,6 @@ import 'package:proxy_ui/src/providers/proxy_provider.dart';
 import 'package:proxy_ui/src/screens/dashboard_page.dart';
 import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_canvas.dart';
 import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_painter.dart';
-import 'package:proxy_ui/src/screens/nodes/galaxy/galaxy_flows.dart';
 import 'package:proxy_ui/src/screens/nodes/nodes_page.dart';
 import 'package:proxy_ui/src/services/desktop_settings.dart';
 import 'package:proxy_ui/src/services/website_rules.dart';
@@ -233,23 +232,28 @@ void main() {
       expect(tester.binding.transientCallbackCount, 0);
       expect(tester.binding.hasScheduledFrame, isFalse);
 
-      expect(find.byKey(const Key('route-motion')), findsNothing);
       tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      await tester.pumpAndSettle();
+      final view =
+          (tester
+                      .widget<CustomPaint>(
+                        find.byKey(const Key('galaxy-canvas')),
+                      )
+                      .painter!
+                  as GalaxyPainter)
+              .view;
+      // Connected exits and recent traffic alone must not schedule frames.
+      await tester.binding.delayed(const Duration(milliseconds: 250));
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      expect(view.time, 0);
+      await tester.dragFrom(const Offset(720, 190), const Offset(75, 30));
       await tester.pump();
-      await tester.pump();
-      final trail =
-          tester
-                  .widget<CustomPaint>(find.byKey(const Key('route-motion')))
-                  .painter!
-              as GalaxyCurrents;
-      final start = trail.phase.value;
-      await tester.pump(const Duration(milliseconds: 20));
-      expect(trail.phase.value, start);
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(trail.phase.value, greaterThan(start));
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(view.time, greaterThan(0));
       expect(traffic.value, same(original));
+      final beforeHide = service.polls;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      final stopped = trail.phase.value;
+      final stopped = view.time;
       addTearDown(
         () => tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.resumed,
@@ -257,12 +261,11 @@ void main() {
       );
       service.hits = 0;
       await tester.pump(const Duration(seconds: 8));
-      expect(service.polls - before, 5);
-      expect(trail.phase.value, stopped);
-      tester.platformDispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(disableAnimations: true);
+      expect(service.polls, beforeHide);
+      expect(view.time, stopped);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
+      expect(view.time, stopped);
       expect(traffic.value.total, (routes: 2, open: 3));
       expect(tester.state(canvas), same(camera));
       expect(tester.widget<GalaxyCanvas>(canvas).showUpstream, isFalse);
@@ -278,6 +281,9 @@ void main() {
       final updated = tester.widget<GalaxyCanvas>(find.byType(GalaxyCanvas));
       expect(updated.scene, same(map.scene));
       expect(updated.routes.where((r) => r.guide), isEmpty);
+      expect(view.time, stopped);
+      await tester.binding.delayed(const Duration(milliseconds: 300));
+      expect(tester.binding.hasScheduledFrame, isFalse);
       await tester.pumpWidget(const SizedBox());
       final done = service.polls;
       await tester.pump(const Duration(seconds: 3));

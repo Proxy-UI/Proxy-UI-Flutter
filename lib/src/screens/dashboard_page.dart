@@ -515,8 +515,8 @@ class _PowerSection extends StatelessWidget {
   }
 }
 
-/// The one control that starts and stops everything, with a halo that
-/// breathes while traffic flows.
+/// Only a completed connection operation gets a pulse. Showing an existing
+/// connection or receiving a status update must not replay it.
 class _PowerButton extends StatefulWidget {
   const _PowerButton({required this.state, required this.size});
 
@@ -529,10 +529,11 @@ class _PowerButton extends StatefulWidget {
 
 class _PowerButtonState extends State<_PowerButton>
     with SingleTickerProviderStateMixin {
-  bool _wasRunning = false;
+  bool _connecting = false;
   late final AnimationController _halo = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2400),
+    value: 1,
+    duration: const Duration(milliseconds: 600),
   );
 
   @override
@@ -547,21 +548,16 @@ class _PowerButtonState extends State<_PowerButton>
     _sync();
   }
 
-  /// A connection gets one pulse; only an in-flight operation keeps moving.
   void _sync() {
-    final running = widget.state.isRunning;
-    final newlyConnected = running && !_wasRunning;
-    _wasRunning = running;
+    final state = widget.state;
+    final wasConnecting = _connecting;
+    _connecting = state.isProxyOperationInProgress && !state.isRunning;
     final animate =
         !MediaQuery.disableAnimationsOf(context) &&
         TickerMode.valuesOf(context).enabled;
-    if (!animate || !running && !widget.state.isProxyOperationInProgress) {
-      _halo
-        ..stop()
-        ..value = 0;
-    } else if (widget.state.isProxyOperationInProgress) {
-      if (!_halo.isAnimating) _halo.repeat();
-    } else if (newlyConnected || _halo.isAnimating) {
+    if (!animate || !state.isRunning) {
+      if (_halo.isAnimating) _halo.value = 1;
+    } else if (wasConnecting) {
       _halo.forward(from: 0);
     }
   }
