@@ -20,7 +20,9 @@ import 'galaxy/galaxy_canvas.dart';
 import 'galaxy/galaxy_model.dart';
 import 'galaxy/galaxy_painter.dart';
 import 'galaxy/route_galaxy.dart';
+import 'galaxy/routed_galaxy.dart';
 import '../routing/traffic_builder.dart';
+import '../routing/pin_info.dart';
 import 'node_actions.dart';
 import 'node_details_panel.dart';
 import 'node_list_view.dart';
@@ -48,7 +50,15 @@ GalaxyText galaxyTextFor(BuildContext context) {
 /// Both catalogue views show the same filtered nodes and share one selection, so
 /// switching views keeps what the user was looking at.
 class NodesPage extends StatefulWidget {
-  const NodesPage({super.key, this.initialSelection});
+  const NodesPage({
+    super.key,
+    this.initialSelection,
+    this.initialLocation,
+    this.expandGalaxy = false,
+  });
+
+  final bool expandGalaxy;
+  final GalaxyLocation? initialLocation;
 
   /// A body to select on arrival, such as the current node when the
   /// dashboard opens the map.
@@ -66,6 +76,7 @@ class _NodesPageState extends State<NodesPage> {
   NodeHealthFilter _filter = NodeHealthFilter.all;
   String? _group;
   String? _selected;
+  String? _graphId;
 
   /// The scene built from the whole catalogue: positions come from here, so
   /// filtering never moves a country.
@@ -76,9 +87,17 @@ class _NodesPageState extends State<NodesPage> {
   @override
   void initState() {
     super.initState();
-    _selected = widget.initialSelection;
+    _selected = widget.initialLocation?.id ?? widget.initialSelection;
+    if (widget.expandGalaxy || widget.initialLocation != null) {
+      _view = NodesView.galaxy;
+    }
     final state = context.read<ProxyState>();
-    _actions = NodeActions(state);
+    _graphId = widget.initialLocation?.graphId;
+    _actions = NodeActions(
+      state,
+      onPinCleared: () => setState(() {}),
+      onGraph: _inspect,
+    )..focusedPin = widget.initialLocation?.pin;
     final store = state.websiteRules;
     if (!BuildCapabilities.usesPacketTunnel && !store.isLoaded) {
       unawaited(store.refresh());
@@ -94,7 +113,7 @@ class _NodesPageState extends State<NodesPage> {
 
   /// Rebuild the scenes when anything they show has changed.
   void _sync(ProxyState state) {
-    final nodes = galaxyNodesOf(state);
+    final nodes = galaxyNodesOf(state, actions: _actions);
     final key = Object.hashAll([
       for (final node in nodes)
         Object.hash(
@@ -105,6 +124,7 @@ class _NodesPageState extends State<NodesPage> {
           node.latencyMs,
           node.quic,
           node.carrier,
+          node.alternate?.port,
         ),
       _search.text,
       _filter,
@@ -135,8 +155,18 @@ class _NodesPageState extends State<NodesPage> {
     }
   }
 
+  void _inspect(String graphId) => setState(() => _graphId = graphId);
+
   void _select(String? id) {
     if (id == _selected) return;
+    _actions.focusedPin = null;
+    final state = _actions.state;
+    final graph = state.websiteRules.graph(_graphId);
+    if (id != null &&
+        graph != null &&
+        !graph.chain.any((pin) => pinNode(state, pin)?.storageKey == id)) {
+      _graphId = null;
+    }
     setState(() => _selected = id);
   }
 
@@ -157,6 +187,7 @@ class _NodesPageState extends State<NodesPage> {
             (accessible
                 ? NodesView.list
                 : routes &&
+                      !state.websiteRules.graphsPaused &&
                       widget.initialSelection == null &&
                       _search.text.isEmpty
                 ? NodesView.routes
@@ -180,9 +211,10 @@ class _NodesPageState extends State<NodesPage> {
                   state: state,
                   traffic: traffic,
                   navigation: toggle,
-                  onSelect: (id) {
+                  onSelect: (location) {
+                    _actions.focusedPin = location.pin;
                     _sync(state);
-                    _showSheet(context, id);
+                    _showSheet(context, location.id);
                   },
                 ),
               );
@@ -200,9 +232,15 @@ class _NodesPageState extends State<NodesPage> {
   void _switchView(NodesView next) => setState(() {
     _view = next;
     if (next == NodesView.routes) _selected = null;
+    if (next != NodesView.galaxy) _actions.focusedPin = null;
   });
 
-  Widget _toolbar(ProxyState state, NodesView view, bool wide) {
+  Widget _toolbar(
+    ProxyState state,
+    NodesView view,
+    bool wide, {
+    bool short = false,
+  }) {
     return _Toolbar(
       search: _search,
       onSearch: () => setState(() {}),
@@ -222,6 +260,7 @@ class _NodesPageState extends State<NodesPage> {
           : state.fetchNodes,
       wide: wide,
       floating: view == NodesView.galaxy,
+      short: short,
     );
   }
 
@@ -261,20 +300,51 @@ class _NodesPageState extends State<NodesPage> {
         if (planet.node.health == NodeHealth.untested) planet.node.node,
     ];
     final panelOpen = _selected != null;
-    const toolbarHeight = 64.0;
-    final panelTop = wide ? toolbarHeight + 28 : null;
+    // A bottom sheet and two toolbar rows would cover the entire map on
+    // a landscape phone. Share the available width with a side panel.
+    final short = constraints.maxHeight < 500 && constraints.maxWidth >= 520;
+    final side = wide || short;
+    final panelWidth = wide
+        ? 380.0
+        : (constraints.maxWidth * .50).clamp(260.0, 380.0);
+    final showBanner =
+        untestedUnlocated.isNotEmpty &&
+        !_actions.testingMany &&
+        constraints.maxHeight >= 520 &&
+        (!panelOpen || wide && constraints.maxWidth >= 990);
     return ClipRect(
       child: Stack(
         children: [
           Positioned.fill(
-            child: GalaxyCanvas(
+            child: RoutedGalaxy(
+              state: state,
               scene: _shown,
-              showUpstream: state.websiteRules.defaultId == null,
+              inset: EdgeInsets.only(
+                top: (side ? 88.0 : 142.0) + (showBanner ? 64 : 0),
+                right: side && panelOpen ? panelWidth + 28 : 0,
+                bottom: !side && panelOpen
+                    ? constraints.maxHeight * .5 + 12
+                    : 0,
+              ),
+              showChain: !panelOpen || wide && !short,
+              compact: short,
+              graphId: _graphId,
+              onGraph: _inspect,
+              onLocate: (location) {
+                final id = location.id;
+                _graphId = location.graphId;
+                _actions.focusedPin = location.pin;
+                if (_shown.planetOf(id) == null) {
+                  _search.clear();
+                  _group = null;
+                  _filter = NodeHealthFilter.all;
+                }
+                setState(() => _selected = id);
+              },
               text: galaxyTextFor(context),
               selected: _selected,
               onSelect: _select,
               controller: _galaxy,
-              semanticLabel: context.l10n.galaxySemantics,
             ),
           ),
           Positioned(
@@ -284,11 +354,8 @@ class _NodesPageState extends State<NodesPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _toolbar(state, NodesView.galaxy, wide),
-                if (untestedUnlocated.isNotEmpty &&
-                    !_actions.testingMany &&
-                    state.nodes.isNotEmpty &&
-                    !(panelOpen && !wide))
+                _toolbar(state, NodesView.galaxy, wide, short: short),
+                if (showBanner)
                   Align(
                     alignment: Alignment.centerLeft,
                     child: Padding(
@@ -318,24 +385,26 @@ class _NodesPageState extends State<NodesPage> {
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),
             ),
-          if (wide && state.nodes.isNotEmpty)
+          if (wide &&
+              state.nodes.isNotEmpty &&
+              state.websiteRules.graphs.isEmpty)
             Positioned(
               left: 16,
               bottom: 16,
               child: _Legend(counts: _healthCounts()),
             ),
           Positioned(
-            right: wide && panelOpen ? 16 + 380 + 12 : 16,
-            bottom: !wide && panelOpen ? constraints.maxHeight * 0.5 + 16 : 16,
+            right: side && panelOpen ? panelWidth + 28 : 16,
+            bottom: !side && panelOpen ? constraints.maxHeight * 0.5 + 16 : 16,
             child: _RecenterButton(controller: _galaxy),
           ),
           Positioned(
-            top: panelTop,
-            right: wide ? 16 : 8,
-            left: wide ? null : 8,
-            bottom: wide ? 16 : 8,
-            width: wide ? 380 : null,
-            height: wide ? null : constraints.maxHeight * 0.5,
+            top: side ? 88 : null,
+            right: side ? 16 : 8,
+            left: side ? null : 8,
+            bottom: side ? 16 : 8,
+            width: side ? panelWidth : null,
+            height: side ? null : constraints.maxHeight * 0.5,
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 220),
               switchInCurve: Curves.easeOutCubic,
@@ -343,14 +412,14 @@ class _NodesPageState extends State<NodesPage> {
               // The panel hangs from the toolbar on a wide window and rests
               // on the bottom edge on a phone, however tall its content.
               layoutBuilder: (current, previous) => Stack(
-                alignment: wide ? Alignment.topCenter : Alignment.bottomCenter,
+                alignment: side ? Alignment.topCenter : Alignment.bottomCenter,
                 children: [...previous, ?current],
               ),
               transitionBuilder: (child, animation) => FadeTransition(
                 opacity: animation,
                 child: SlideTransition(
                   position: Tween(
-                    begin: wide ? const Offset(0.06, 0) : const Offset(0, 0.08),
+                    begin: side ? const Offset(0.06, 0) : const Offset(0, 0.08),
                     end: Offset.zero,
                   ).animate(animation),
                   child: child,
@@ -450,7 +519,10 @@ class _NodesPageState extends State<NodesPage> {
         ),
       ),
     );
-    if (mounted) setState(() => _selected = null);
+    if (mounted) {
+      _actions.focusedPin = null;
+      setState(() => _selected = null);
+    }
   }
 }
 
@@ -538,6 +610,7 @@ class _Toolbar extends StatelessWidget {
     required this.onRefresh,
     required this.wide,
     required this.floating,
+    required this.short,
   });
 
   final TextEditingController search;
@@ -556,6 +629,7 @@ class _Toolbar extends StatelessWidget {
   final VoidCallback onRefresh;
   final bool wide;
   final bool floating;
+  final bool short;
 
   int _count(NodeHealthFilter filter) {
     var total = 0;
@@ -596,6 +670,29 @@ class _Toolbar extends StatelessWidget {
           ),
       ],
     );
+    final state = context.watch<ProxyState>();
+    final routes = state.websiteRules.traffic.value.hasRoutes;
+    final toggle = _ViewToggle(
+      view: view,
+      routes: routes,
+      onView: onView,
+      wide:
+          wide &&
+          !short &&
+          (!routes || MediaQuery.sizeOf(context).width >= 1150),
+    );
+    // Only where some node serves both does the carrier mean anything.
+    final carrier = actions.offersCarrierChoice(state.nodes)
+        ? ListenableBuilder(
+            listenable: actions,
+            builder: (context, _) => CarrierChoice(
+              key: const Key('toolbar-carrier'),
+              actions: actions,
+              enabled: !actions.testingMany,
+            ),
+          )
+        : null;
+    final scrollCarrier = short || MediaQuery.sizeOf(context).width < 440;
     final filters = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
@@ -651,27 +748,10 @@ class _Toolbar extends StatelessWidget {
                     controller.isOpen ? controller.close() : controller.open(),
               ),
             ),
+          if (scrollCarrier && carrier != null) carrier,
         ],
       ),
     );
-    final state = context.watch<ProxyState>();
-    final routes = state.websiteRules.traffic.value.hasRoutes;
-    final toggle = _ViewToggle(
-      view: view,
-      routes: routes,
-      onView: onView,
-      wide: wide && (!routes || MediaQuery.sizeOf(context).width >= 1150),
-    );
-    // Only where some node serves both does the carrier mean anything.
-    final carrier = actions.offersCarrierChoice(state.nodes)
-        ? ListenableBuilder(
-            listenable: actions,
-            builder: (context, _) => CarrierChoice(
-              key: const Key('toolbar-carrier'),
-              enabled: !actions.testingMany,
-            ),
-          )
-        : null;
     final buttons = ListenableBuilder(
       listenable: actions,
       builder: (context, _) => Row(
@@ -726,7 +806,18 @@ class _Toolbar extends StatelessWidget {
         ],
       ),
     );
-    final content = wide
+    final content = short
+        ? Row(
+            children: [
+              SizedBox(width: 150, child: field),
+              const SizedBox(width: 8),
+              Expanded(child: filters),
+              const SizedBox(width: 8),
+              toggle,
+              buttons,
+            ],
+          )
+        : wide
         ? Row(
             children: [
               SizedBox(width: 300, child: field),
@@ -753,7 +844,10 @@ class _Toolbar extends StatelessWidget {
               Row(
                 children: [
                   Expanded(child: filters),
-                  if (carrier != null) ...[const SizedBox(width: 6), carrier],
+                  if (!scrollCarrier && carrier != null) ...[
+                    const SizedBox(width: 6),
+                    carrier,
+                  ],
                   buttons,
                 ],
               ),

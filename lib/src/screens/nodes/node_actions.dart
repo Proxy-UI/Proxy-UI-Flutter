@@ -5,26 +5,37 @@ import 'package:proxy_ui/l10n/app_language.dart';
 import '../../models/country_atlas.dart';
 import '../../models/node_model.dart';
 import '../../models/upstream_endpoint.dart';
+import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
 import '../../utils/toast_utils.dart';
+import '../routing/pin_info.dart';
 import 'galaxy/galaxy_model.dart';
 
 /// The galaxy's view of every node in the catalogue, each over the carrier
 /// the node map uses for it.
-List<GalaxyNode> galaxyNodesOf(ProxyState state) => [
-  for (final node in state.nodes) _galaxyNodeOf(state, node),
+List<GalaxyNode> galaxyNodesOf(ProxyState state, {NodeActions? actions}) => [
+  for (final node in state.nodes)
+    _galaxyNodeOf(
+      state,
+      node,
+      actions?.carrierFor(node) ?? state.carrierFor(node),
+    ),
 ];
 
-GalaxyNode _galaxyNodeOf(ProxyState state, NodeInfo node) {
-  final carrier = state.carrierFor(node);
+GalaxyNode _galaxyNodeOf(
+  ProxyState state,
+  NodeInfo node,
+  UpstreamTransport carrier,
+) {
   return GalaxyNode(
     node: node,
-    country: normalizeCountryCode(state.effectiveCountry(node)),
+    country: normalizeCountryCode(state.effectiveCountry(node, carrier)),
     health: state.healthOf(node, carrier),
     current: state.isCurrentNode(node),
     latencyMs: state.latencyOf(node, carrier),
     quic: state.quicSupportOf(node).isAvailable,
     carrier: carrier,
+    alternate: carrier == node.carrier ? null : state.endpointOf(node, carrier),
   );
 }
 
@@ -40,12 +51,36 @@ void askQuicSupportAfterFrame(ProxyState state) {
 /// What a user can do to a node, with the feedback each action gives, shared
 /// by the galaxy, the list and the dashboard so they never disagree.
 ///
-/// Tests and connections go over [ProxyState.carrierFor] each node: the
-/// TCP/QUIC choice where a node serves both.
+/// Tests and connections follow the selected graph pin while inspecting
+/// one, otherwise the map's TCP/QUIC preference.
 class NodeActions extends ChangeNotifier {
-  NodeActions(this.state);
+  NodeActions(this.state, {this.onPinCleared, this.onGraph});
 
   final ProxyState state;
+  final VoidCallback? onPinCleared;
+  final ValueChanged<String>? onGraph;
+
+  /// Inspecting a graph pin must not rewrite the catalogue preference.
+  NodeTarget? focusedPin;
+  UpstreamTransport carrierFor(NodeInfo node) {
+    final pin = focusedPin;
+    return pin != null && matchesPin(state, node, pin)
+        ? pin.endpoint.transport
+        : state.carrierFor(node);
+  }
+
+  void chooseCarrier(UpstreamTransport selection) {
+    final hadPin = focusedPin != null;
+    focusedPin = null;
+    state.setPreferredCarrier(selection);
+    if (hadPin) {
+      // A tap can restore the already selected map preference, in which
+      // case the provider has nothing to notify.
+      onPinCleared?.call();
+      notifyListeners();
+    }
+  }
+
   final Set<String> _switching = {};
   final Map<String, String> _switchErrors = {};
   bool _testingMany = false;
@@ -63,7 +98,7 @@ class NodeActions extends ChangeNotifier {
 
   /// Whether [connect] restarts TUN capture to reach [node]'s host.
   bool restartsTun(NodeInfo node) =>
-      state.switchImpactOf(node) == SwitchImpact.restartsTun;
+      state.switchImpactOf(node, carrierFor(node)) == SwitchImpact.restartsTun;
 
   bool get isSwitchingAny => _switching.isNotEmpty;
 
@@ -79,20 +114,28 @@ class NodeActions extends ChangeNotifier {
 
   /// Whether traffic already goes through [node] over the carrier [connect]
   /// would use.
-  bool inUse(NodeInfo node) => state.isRunning && state.isInUse(node);
+  bool inUse(NodeInfo node) =>
+      state.isRunning && state.isInUse(node, carrierFor(node));
 
   /// Whether [connect] can run for [node] right now. Connecting to the
   /// current node over its other carrier is a switch like any other.
-  bool canConnect(NodeInfo node) =>
-      !inUse(node) &&
+  bool canConnect(NodeInfo node, {bool single = false}) =>
+      (single || !inUse(node)) &&
+      (!single || !state.websiteRules.isBusy) &&
       !state.isTunBusy &&
       !state.isProxyOperationInProgress &&
       _switching.isEmpty;
 
-  Future<void> connect(BuildContext context, NodeInfo node) async {
+  Future<void> connect(
+    BuildContext context,
+    NodeInfo node, {
+    bool single = false,
+  }) async {
     final strings = context.l10n;
     final language = Localizations.localeOf(context).languageCode;
-    if (!_switching.add(node.storageKey)) return;
+    if (!canConnect(node, single: single)) return;
+    _switching.add(node.storageKey);
+    final carrier = carrierFor(node);
     _switchErrors.remove(node.storageKey);
     notifyListeners();
     void fail(String message) {
@@ -101,12 +144,20 @@ class NodeActions extends ChangeNotifier {
     }
 
     try {
-      final success = await state.switchToNode(node);
+      // Keep the old graph in charge if the upstream switch fails. A user
+      // can also choose the already configured node to leave graph mode.
+      final success =
+          (single && inUse(node)) ||
+          await state.switchToNode(node, carrier: carrier);
       if (success) {
+        if (single && await state.websiteRules.setGraphsPaused(true) != null) {
+          fail(strings.routePauseFailed);
+          return;
+        }
         // Another node's failure is history once a switch went through.
         _switchErrors.clear();
         ToastUtils.showSuccess(
-          strings.switchedTo(_label(node, strings, language)),
+          strings.switchedTo(_label(node, carrier, strings, language)),
         );
       } else {
         fail(state.lastError ?? strings.failedToSwitchNode);
@@ -115,13 +166,16 @@ class NodeActions extends ChangeNotifier {
       fail(strings.failedToSwitch(error.toString()));
     } finally {
       _switching.remove(node.storageKey);
-      notifyListeners();
+      if (hasListeners) notifyListeners();
     }
   }
 
   Future<void> test(BuildContext context, NodeInfo node) async {
     final strings = context.l10n;
-    final verification = await state.verifyNode(node);
+    final verification = await state.verifyNode(
+      node,
+      carrier: carrierFor(node),
+    );
     if (verification == null) return;
     if (verification.isVerified) {
       ToastUtils.showSuccess(
@@ -186,7 +240,15 @@ class NodeActions extends ChangeNotifier {
   Future<void> copyAddress(BuildContext context, NodeInfo node) async {
     final strings = context.l10n;
     try {
-      await Clipboard.setData(ClipboardData(text: node.addr));
+      final carrier = carrierFor(node);
+      final alternate = carrier == node.carrier
+          ? null
+          : state.endpointOf(node, carrier);
+      await Clipboard.setData(
+        ClipboardData(
+          text: alternate == null ? node.addr : 'quic://${alternate.address}',
+        ),
+      );
       ToastUtils.showSuccess(strings.addressCopied);
     } catch (error) {
       ToastUtils.showError(strings.failedToCopy(error.toString()));
@@ -196,19 +258,24 @@ class NodeActions extends ChangeNotifier {
   Future<void> export(BuildContext context, NodeInfo node) async {
     final strings = context.l10n;
     try {
-      await state.exportNodeConfig(node);
+      await state.exportNodeConfig(node, carrier: carrierFor(node));
       ToastUtils.showSuccess(strings.configExportedToClipboard);
     } catch (error) {
       ToastUtils.showError(strings.failedToExport(error.toString()));
     }
   }
 
-  String _label(NodeInfo node, AppLocalizations strings, String language) {
-    final code = normalizeCountryCode(state.effectiveCountry(node));
+  String _label(
+    NodeInfo node,
+    UpstreamTransport carrier,
+    AppLocalizations strings,
+    String language,
+  ) {
+    final code = normalizeCountryCode(state.effectiveCountry(node, carrier));
     final place = code.isEmpty
         ? strings.galaxyUnlocated
         : countryName(code, language);
-    final endpoint = state.endpointOf(node, state.carrierFor(node));
+    final endpoint = state.endpointOf(node, carrier);
     return '$place · ${endpoint?.label ?? node.addr}';
   }
 }

@@ -9,12 +9,14 @@ import '../../models/country_atlas.dart';
 import '../../models/node_health.dart';
 import '../../models/node_model.dart';
 import '../../models/upstream_endpoint.dart';
+import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
 import '../../services/build_capabilities.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/node_badges.dart';
 import '../../widgets/planet_glyph.dart';
 import '../proxy_controls.dart';
+import '../routing/graph_actions.dart';
 import '../routing/route_details.dart';
 import 'galaxy/galaxy_model.dart';
 import 'node_actions.dart';
@@ -44,6 +46,17 @@ class NodeDetailsPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([actions, actions.state.websiteRules]),
+      builder: (context, _) => SingleChildScrollView(
+        controller: scrollController,
+        padding: const EdgeInsets.fromLTRB(20, 16, 12, 20),
+        child: _body(),
+      ),
+    );
+  }
+
+  Widget _body() {
     final Widget body;
     if (selected == homeId) {
       body = _HomeDetails(scene: scene, onSelect: onSelect, onClose: onClose);
@@ -65,14 +78,7 @@ class NodeDetailsPanel extends StatelessWidget {
     } else {
       body = const SizedBox.shrink();
     }
-    return ListenableBuilder(
-      listenable: actions,
-      builder: (context, _) => SingleChildScrollView(
-        controller: scrollController,
-        padding: const EdgeInsets.fromLTRB(20, 16, 12, 20),
-        child: body,
-      ),
-    );
+    return body;
   }
 }
 
@@ -432,9 +438,13 @@ class _NodeDetails extends StatelessWidget {
     final scheme = theme.colorScheme;
     final node = planet.node;
     final info = node.node;
-    final carrier = node.carrier;
+    final carrier = actions.carrierFor(info);
+    final store = state.websiteRules;
+    final single = store.supportsGraphActions && store.traffic.value.usesGraphs;
+    final candidate = state.endpointOf(info, carrier);
     final verification = state.verificationFor(info, carrier);
-    final color = StatusColors.of(context).health(node.health, scheme);
+    final color = StatusColors.of(context)
+        .health(state.healthOf(info, carrier), scheme);
     final switching = actions.isSwitching(info);
     final testing = state.isVerifyingNode(info, carrier);
     final endpoint = info.endpoint;
@@ -484,16 +494,19 @@ class _NodeDetails extends StatelessWidget {
               ),
           ],
         ),
-        RouteSummary(state, node: info),
         if (both) ...[
           const SizedBox(height: 12),
-          _CarrierTiles(node: info, enabled: !actions.testingMany),
+          _CarrierTiles(
+            node: info,
+            actions: actions,
+            enabled: !actions.testingMany && !switching,
+          ),
         ],
         const SizedBox(height: 16),
         Row(
           children: [
             Expanded(
-              child: actions.inUse(info)
+              child: !single && actions.inUse(info)
                   ? FilledButton.tonalIcon(
                       onPressed: null,
                       icon: const Icon(Icons.check),
@@ -501,8 +514,8 @@ class _NodeDetails extends StatelessWidget {
                     )
                   : FilledButton.icon(
                       key: const Key('node-connect'),
-                      onPressed: actions.canConnect(info)
-                          ? () => actions.connect(context, info)
+                      onPressed: actions.canConnect(info, single: single)
+                          ? () => actions.connect(context, info, single: single)
                           : null,
                       icon: switching
                           ? SizedBox.square(
@@ -518,7 +531,9 @@ class _NodeDetails extends StatelessWidget {
                                   : Icons.power_settings_new,
                             ),
                       label: Text(
-                        both
+                        single
+                            ? context.l10n.routeSingle
+                            : both
                             ? context.l10n.connectOver(carrier.label)
                             : context.l10n.nodeConnect,
                       ),
@@ -555,6 +570,22 @@ class _NodeDetails extends StatelessWidget {
             ),
           ],
         ),
+        if (store.supportsGraphActions && candidate != null) ...[
+          const SizedBox(height: 8),
+          PromoteNode(
+            state: state,
+            node: NodeTarget(info.nodeId, candidate),
+            enabled: !store.isBusy && !actions.isSwitchingAny,
+            onPromoted: actions.onGraph,
+          ),
+          if (single)
+            Text(
+              context.l10n.routeSingleHint,
+              style: theme.textTheme.bodySmall,
+            ),
+          if (store.graphsPaused) ResumeGraphs(store),
+        ],
+        RouteSummary(state, node: info),
         // Said before the click: TUN routes are built around the current
         // host, so outside Windows another host means restarting capture.
         if (restartsTun && !switching) ...[
@@ -590,7 +621,10 @@ class _NodeDetails extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 16),
-        _InfoRow(label: context.l10n.nodeAddress, value: info.addr),
+        _InfoRow(
+          label: context.l10n.nodeAddress,
+          value: candidate?.label ?? info.addr,
+        ),
         if (verification?.egressIp.isNotEmpty ?? false)
           _InfoRow(
             label: context.l10n.nodeEgressIp,
@@ -660,7 +694,8 @@ class _NodeDetails extends StatelessWidget {
 /// TCP or QUIC for every test and connection made from the node map where a
 /// node serves both: [ProxyState.preferredCarrier].
 class CarrierChoice extends StatelessWidget {
-  const CarrierChoice({super.key, this.enabled = true});
+  const CarrierChoice({super.key, required this.actions, this.enabled = true});
+  final NodeActions actions;
 
   final bool enabled;
 
@@ -681,7 +716,7 @@ class CarrierChoice extends StatelessWidget {
         ],
         selected: {state.preferredCarrier},
         onSelectionChanged: enabled
-            ? (selection) => state.setPreferredCarrier(selection.single)
+            ? (selection) => actions.chooseCarrier(selection.single)
             : null,
       ),
     );
@@ -691,14 +726,18 @@ class CarrierChoice extends StatelessWidget {
 /// A node's two carriers side by side, each with how it last answered over
 /// it. Picking one is the [CarrierChoice] for the whole map.
 class _CarrierTiles extends StatelessWidget {
-  const _CarrierTiles({required this.node, required this.enabled});
+  const _CarrierTiles({
+    required this.node,
+    required this.actions,
+    required this.enabled,
+  });
+  final NodeActions actions;
 
   final NodeInfo node;
   final bool enabled;
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<ProxyState>();
     return Row(
       children: [
         for (final carrier in UpstreamTransport.values) ...[
@@ -708,8 +747,8 @@ class _CarrierTiles extends StatelessWidget {
             child: _CarrierTile(
               node: node,
               carrier: carrier,
-              selected: state.carrierFor(node) == carrier,
-              onTap: enabled ? () => state.setPreferredCarrier(carrier) : null,
+              selected: actions.carrierFor(node) == carrier,
+              onTap: enabled ? () => actions.chooseCarrier(carrier) : null,
             ),
           ),
         ],

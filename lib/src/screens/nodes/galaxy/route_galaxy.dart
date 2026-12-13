@@ -8,8 +8,10 @@ import '../../../models/website_rule.dart';
 import '../../../providers/proxy_provider.dart';
 import '../../../widgets/node_badges.dart';
 import '../../../widgets/planet_glyph.dart';
+import '../../routing/graph_actions.dart';
 import '../../routing/pin_info.dart';
 import '../../routing/route_details.dart';
+import 'flow_motion.dart';
 import 'galaxy_model.dart';
 import 'route_links.dart';
 
@@ -38,8 +40,7 @@ List<List<_Branch>> _pages(List<GraphTraffic> graphs, int capacity) {
   return pages;
 }
 
-/// A stationary route view of the galaxy. Its layers have separate repaint
-/// boundaries, and it needs no continuously running clock or camera.
+/// Keep the labelled orbs still while open and newly selected streams flow.
 class RouteGalaxy extends StatefulWidget {
   const RouteGalaxy({
     super.key,
@@ -53,7 +54,7 @@ class RouteGalaxy extends StatefulWidget {
   final ProxyState state;
   final RouteTraffic traffic;
   final Widget navigation;
-  final ValueChanged<String> onSelect;
+  final ValueChanged<GalaxyLocation> onSelect;
   final EdgeInsets inset;
 
   @override
@@ -156,6 +157,19 @@ class _RouteGalaxyState extends State<RouteGalaxy> {
                     widget.navigation,
                   ],
                 ),
+                if (traffic.paused)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          s.routeSingleMode,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      ResumeGraphs(widget.state.websiteRules),
+                    ],
+                  ),
                 Expanded(
                   child: LayoutBuilder(
                     builder: (context, box) {
@@ -273,7 +287,7 @@ class _FlowMap extends StatelessWidget {
   final ProxyState state;
   final Size size;
   final List<_Branch> branches;
-  final ValueChanged<String> onSelect;
+  final ValueChanged<GalaxyLocation> onSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -292,12 +306,7 @@ class _FlowMap extends StatelessWidget {
       1,
       (n, b) => math.max(n, b.graph.total.routes),
     );
-    final colors = [
-      scheme.primary,
-      scheme.tertiary,
-      dark ? const Color(0xFF72DDCF) : const Color(0xFF00776A),
-      dark ? const Color(0xFFFFC684) : const Color(0xFFAB5300),
-    ];
+    final still = MediaQuery.disableAnimationsOf(context);
     final links = <RouteLink>[];
     final bodies = <Widget>[];
     void body({
@@ -336,7 +345,7 @@ class _FlowMap extends StatelessWidget {
       center: home,
       width: size.width * .21,
       title: s.galaxyHome,
-      onTap: () => onSelect(homeId),
+      onTap: () => onSelect(const GalaxyLocation(homeId)),
       glyph: PlanetGlyph(
         color: scheme.primary,
         size: compact ? 46 : 62,
@@ -347,7 +356,7 @@ class _FlowMap extends StatelessWidget {
     for (final branch in branches) {
       final g = branch.graph;
       final graph = g.graph;
-      final color = colors[g.index % colors.length];
+      final color = routeColor(scheme, g.index);
       final hub = Offset(
         size.width * .409,
         firstY + rowHeight * (row + (branch.pins.length - 1) / 2),
@@ -359,6 +368,7 @@ class _FlowMap extends StatelessWidget {
         color: color,
         weight: weight,
         active: g.total.open > 0,
+        flowing: g.hasFlow,
         guide: !g.hasTraffic,
       ));
       void details() => showRouteDetails(context, state, graphId: graph.id);
@@ -399,6 +409,7 @@ class _FlowMap extends StatelessWidget {
           color: color,
           weight: pinWeight,
           active: volume.open > 0,
+          flowing: g.flowing(pin),
           guide: guide,
         ));
         body(
@@ -410,7 +421,11 @@ class _FlowMap extends StatelessWidget {
           caption: label,
           tooltip: '${graph.name} → $place\n${pin.nodeId}\n$endpoint\n$label',
           accent: guide ? scheme.onSurfaceVariant : color,
-          onTap: node == null ? details : () => onSelect(node.storageKey),
+          onTap: node == null
+              ? details
+              : () => onSelect(
+                  GalaxyLocation(node.storageKey, graphId: graph.id, pin: pin),
+                ),
           glyph: _Orb(
             color: color,
             size: (compact ? 27 : 31) + pinWeight * (compact ? 20 : 27),
@@ -426,10 +441,22 @@ class _FlowMap extends StatelessWidget {
         Positioned.fill(
           child: RepaintBoundary(
             child: CustomPaint(
-              painter: RouteLinks(links, home, scheme.primary, dark),
+              painter: RouteLinks(
+                links,
+                home,
+                scheme.primary,
+                dark,
+                still: still,
+              ),
             ),
           ),
         ),
+        if (!still && links.any((l) => l.flowing))
+          Positioned.fill(
+            child: FlowMotion(
+              painter: (phase) => RouteTrails(links, dark, phase),
+            ),
+          ),
         ...bodies,
       ],
     );

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'flow_motion.dart';
 import 'galaxy_backdrop.dart';
 
 /// Keep the fairly expensive sky independent of the sampling cadence.
@@ -115,11 +116,63 @@ typedef RouteLink = ({
   Color color,
   double weight,
   bool active,
+  bool flowing,
   bool guide,
 });
 
+Color routeColor(ColorScheme scheme, int index) {
+  final dark = scheme.brightness == Brightness.dark;
+  return switch (index % 4) {
+    0 => scheme.primary,
+    1 => scheme.tertiary,
+    2 => dark ? const Color(0xFF72DDCF) : const Color(0xFF00776A),
+    _ => dark ? const Color(0xFFFFC684) : const Color(0xFFAB5300),
+  };
+}
+
+extension _Lane on RouteLink {
+  double get width => 1.4 + 5.6 * weight;
+
+  FlowCurve get curve {
+    final mid = (from.dx + to.dx) / 2;
+    return FlowCurve(from, Offset(mid, from.dy), Offset(mid, to.dy), to);
+  }
+}
+
+class RouteTrails extends CustomPainter {
+  RouteTrails(this.links, this.dark, this.phase) : super(repaint: phase);
+
+  final List<RouteLink> links;
+  final bool dark;
+  final ValueListenable<double> phase;
+  late final _trails = [
+    for (final (index, link) in links.indexed)
+      if (link.flowing)
+        (link.curve, FlowTrail(link.color, link.width, dark, index * .37)),
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final (curve, trail) in _trails) {
+      trail.paint(canvas, curve, phase.value);
+    }
+  }
+
+  @override
+  bool shouldRepaint(RouteTrails old) =>
+      old.dark != dark || old.phase != phase || !listEquals(old.links, links);
+}
+
 class RouteLinks extends CustomPainter {
-  const RouteLinks(this.links, this.home, this.accent, this.dark);
+  const RouteLinks(
+    this.links,
+    this.home,
+    this.accent,
+    this.dark, {
+    required this.still,
+  });
+
+  final bool still;
 
   final List<RouteLink> links;
   final Offset home;
@@ -151,22 +204,19 @@ class RouteLinks extends CustomPainter {
     for (final link in links) {
       final a = link.from, b = link.to;
       final dx = b.dx - a.dx;
-      final mid = a.dx + dx / 2;
-      final path = Path()
-        ..moveTo(a.dx, a.dy)
-        ..cubicTo(mid, a.dy, mid, b.dy, b.dx, b.dy);
+      final curve = link.curve;
       if (link.guide) {
-        final metric = path.computeMetrics().first;
-        final guide = Paint()..color = link.color.withValues(alpha: .38);
-        for (var d = 0.0; d < metric.length; d += 7) {
-          final point = metric.getTangentForOffset(d);
-          if (point != null) canvas.drawCircle(point.position, 1.3, guide);
-        }
+        curve.dots(
+          canvas,
+          Paint()..color = link.color.withValues(alpha: .38),
+          1.3,
+        );
         continue;
       }
-      final width = 1.4 + 5.6 * link.weight;
+      final path = curve.path;
+      final width = link.width;
       final color = link.color;
-      final opacity = link.active ? .93 : .58;
+      final opacity = link.active ? .70 : .42;
       canvas.drawPath(
         path,
         stroke
@@ -180,6 +230,7 @@ class RouteLinks extends CustomPainter {
           ..color = color.withValues(alpha: opacity),
       );
 
+      if (link.flowing && !still) continue;
       // The midpoint of this symmetric cubic is the chord midpoint.
       final direction = math.atan2(2 * (b.dy - a.dy), dx);
       final center = (a + b) * .5;
@@ -203,6 +254,7 @@ class RouteLinks extends CustomPainter {
 
   @override
   bool shouldRepaint(RouteLinks old) =>
+      old.still != still ||
       old.home != home ||
       old.accent != accent ||
       old.dark != dark ||

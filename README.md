@@ -63,13 +63,26 @@ You can make a graph the default for unmatched sites. A domain or `*.example.org
 When setup fails, the next eligible node takes over. If all nodes fail the connection stops.
 Existing streams and application data are never replayed. Clear the default to restore the usual upstream and automatic routing policy.
 
-**Route flow** (2.2.0 with native 0.8.0) shows this device, the named graphs and
+**Route flow** shows this device, the named graphs and
 the exits they used. The desktop dashboard and the node map share one sample per
 second while visible. Wider lines and larger planets mean more successful TCP stream
 selections in the last 60 seconds. A ring marks an open stream, including one that
-started earlier. Dotted paths show the configured order on graphs with no observed
-traffic. Choose **All nodes** to return to the catalogue. The phone dashboard opens
-the map from the node map button.
+started earlier. Dotted paths show the configured alternatives. With 2.3.0
+and native 0.9.0, moving trails show open streams and short connections selected
+in the current or previous two one-second buckets. The 3D galaxy keeps these
+paths when you choose **All nodes**. Select a graph in the bottom bar to see
+its fallback order, then tap a flag to focus that endpoint, including its
+TCP or QUIC port. Tap the dashboard connection status to find the displayed
+upstream or default graph. The traffic row locates the leading exit across
+graphs, preferring open streams.
+
+**Use this node** selects the upstream and pauses all graph bindings for
+new connections. Direct and fixed-node rules keep their priority. Choose
+**Resume graphs** to restore the bindings. **Make first choice** moves a pin
+or inserts it at the front, keeping all other candidates in order. A full
+graph allows reordering. In single-node mode, promoting a pin in a bound graph
+also resumes graph routing, as indicated in the dialog. REST and MCP examples
+for both actions are in **Agent access**.
 
 Tap a graph to see its website bindings, timeout, ordered pins and counts. Tap an
 exit for its node details. **Proxy Configuration** shows the graph separately from
@@ -186,9 +199,10 @@ protocols. Build/stage the matching native library before using this UI change.
 - **Proxy Control**: A power control on the dashboard and in the navigation rail starts and stops the proxy from any page
 
 Windows, macOS, Linux, Android and iOS share the optimized galaxy renderer.
-The phone dashboard does not construct a galaxy scene. A visible map repaints
-on interaction and node changes, follows display vsync during animation,
-and rests after the interaction and camera transition finish. Background,
+The phone dashboard does not construct a galaxy scene. The camera follows
+display vsync and rests after the interaction and camera transition finish.
+Live trails have a separate paint layer capped at about 30 frames per second.
+Reduced motion uses static direction markers. Background,
 minimized and inactive views stop their animation clocks. Backdrops, flag and
 planet textures are released with visibility, and label layouts with their
 canvas. Native 0.6.5 batches geometry in the independent Rust `galaxy-geometry`

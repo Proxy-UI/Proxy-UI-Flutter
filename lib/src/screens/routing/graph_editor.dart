@@ -12,18 +12,20 @@ import 'pin_info.dart';
 
 Future<String?> showGraphEditor(
   BuildContext context,
-  ProxyState state, [
+  ProxyState state, {
   RouteGraph? graph,
-]) => showDialog<String>(
+  NodeTarget? first,
+}) => showDialog<String>(
   context: context,
   requestFocus: true,
-  builder: (_) => GraphEditor(state: state, graph: graph),
+  builder: (_) => GraphEditor(state: state, graph: graph, first: first),
 );
 
 class GraphEditor extends StatefulWidget {
-  const GraphEditor({super.key, required this.state, this.graph});
+  const GraphEditor({super.key, required this.state, this.graph, this.first});
   final ProxyState state;
   final RouteGraph? graph;
+  final NodeTarget? first;
 
   @override
   State<GraphEditor> createState() => _GraphEditorState();
@@ -34,7 +36,7 @@ class _GraphEditorState extends State<GraphEditor> {
   late final _name = TextEditingController(text: widget.graph?.name);
   final _nameFocus = FocusNode(debugLabel: 'New route graph name');
   Animation<double>? _opening;
-  late final _chain = <NodeTarget>[...?widget.graph?.chain];
+  late final _chain = <NodeTarget>[?widget.first, ...?widget.graph?.chain];
   late int _timeout = widget.graph?.timeoutMs ?? 3000;
   late bool _default = widget.graph == null
       ? store.graphs.isEmpty
@@ -57,7 +59,7 @@ class _GraphEditorState extends State<GraphEditor> {
     // The platform may disconnect the first IME client during the route
     // transition. Only reclaim an empty dialog, never another control.
     if (_name.text.isEmpty &&
-        _chain.isEmpty &&
+        _chain.length == (widget.first == null ? 0 : 1) &&
         _nameFocus.enclosingScope?.hasPrimaryFocus == true &&
         ModalRoute.isCurrentOf(context) == true) {
       _nameFocus.requestFocus();

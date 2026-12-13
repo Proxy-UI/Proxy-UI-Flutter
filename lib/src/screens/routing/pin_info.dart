@@ -7,6 +7,16 @@ import '../../models/route_traffic.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
 
+/// Carry the exact pin when navigating from a route. Two transports can
+/// share one planet, and the same planet can be in several graphs.
+class GalaxyLocation {
+  const GalaxyLocation(this.id, {this.graphId, this.pin});
+
+  final String id;
+  final String? graphId;
+  final NodeTarget? pin;
+}
+
 /// A refresh replaces the whole catalogue. Index it once when a route view
 /// first needs it, but check the current QUIC advertisement for each pin.
 final _indices = Expando<Map<String, List<NodeInfo>>>();

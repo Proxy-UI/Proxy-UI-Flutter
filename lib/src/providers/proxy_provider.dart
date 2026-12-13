@@ -1456,9 +1456,12 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The country to show for a node: what its traffic actually says, over
   /// the carrier shown first, falling back to what the catalogue claims.
-  String effectiveCountry(NodeInfo node) {
-    final shown = carrierFor(node);
-    for (final carrier in [shown, ...UpstreamTransport.values]) {
+  String effectiveCountry(NodeInfo node, [UpstreamTransport? selected]) {
+    final shown = selected ?? carrierFor(node);
+    final other = shown == UpstreamTransport.tcp
+        ? UpstreamTransport.quic
+        : UpstreamTransport.tcp;
+    for (final carrier in [shown, other]) {
       final verification = verificationFor(node, carrier);
       if (verification != null &&
           verification.isVerified &&
@@ -1666,8 +1669,11 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Put [node], over the carrier [carrierFor] picks, on the clipboard as a
   /// configuration carrying the current settings.
-  Future<void> exportNodeConfig(NodeInfo node) async {
-    final json = jsonEncode(_configFor(node, null).toJson());
+  Future<void> exportNodeConfig(
+    NodeInfo node, {
+    UpstreamTransport? carrier,
+  }) async {
+    final json = jsonEncode(_configFor(node, carrier).toJson());
     final encoded = base64Encode(utf8.encode(json));
     await Clipboard.setData(ClipboardData(text: encoded));
   }

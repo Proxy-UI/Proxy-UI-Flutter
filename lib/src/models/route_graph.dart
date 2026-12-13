@@ -144,6 +144,7 @@ class RoutePreview {
           NodeTarget.fromPin(node as Map),
       ],
       protected = json['protected'] == true,
+      useUpstream = json['use_upstream'] == true,
       exhausted = json['exhausted'] == true;
 
   final String host;
@@ -153,6 +154,7 @@ class RoutePreview {
   final NodeTarget? chosen;
   final List<NodeTarget> skipped;
   final bool protected;
+  final bool useUpstream;
   final bool exhausted;
 }
 

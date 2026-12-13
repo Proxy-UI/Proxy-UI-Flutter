@@ -210,6 +210,22 @@ class _AgentAccessState extends State<AgentAccess> {
         'POST /v1/switch',
         args: chain.first,
       ),
+      if (store.supportsGraphActions) ...[
+        _Operation(
+          store.graphsPaused ? s.routeResumeGraphs : s.routePauseGraphs,
+          store.graphsPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+          'set_route_graphs_paused',
+          'PATCH /v1/routes',
+          args: {'paused': !store.graphsPaused},
+        ),
+        _Operation(
+          s.routePromote,
+          Icons.vertical_align_top_rounded,
+          'promote_route_node',
+          'PATCH /v1/routes/$id',
+          args: {'id': id, 'node': chain.last, 'resume': false},
+        ),
+      ],
     ];
   }
 
@@ -232,6 +248,7 @@ class _AgentAccessState extends State<AgentAccess> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final operations = _operations(s);
+    if (_selected >= operations.length) _selected = 0;
     final current = operations[_selected];
     final sample = current.sample(_rest);
     final example = RouteSurface(

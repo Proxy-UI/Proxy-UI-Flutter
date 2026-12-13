@@ -102,7 +102,11 @@ class GalaxyView extends ChangeNotifier {
     ghosts.removeWhere((ghost) => still || time - ghost.since >= 1);
   }
 
-  void tick() => notifyListeners();
+  int revision = 0;
+  void tick() {
+    revision++;
+    notifyListeners();
+  }
 
   /// Take [next] as the scene, noting what appeared, changed, moved or left.
   void update(GalaxyScene next, {required bool first}) {

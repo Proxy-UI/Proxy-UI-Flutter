@@ -7,6 +7,7 @@ import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
 import '../../widgets/node_badges.dart';
 import 'common.dart';
+import 'graph_actions.dart';
 import 'graph_editor.dart';
 import 'pin_info.dart';
 import 'traffic_builder.dart';
@@ -40,11 +41,17 @@ class RouteSummary extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (final graph in traffic.graphs)
-              for (final pin in graph.graph.chain)
+              for (final (rank, pin) in graph.graph.chain.indexed)
                 if (matchesPin(state, item, pin))
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.account_tree_outlined),
+                    leading: CircleAvatar(
+                      radius: 15,
+                      child: Text(
+                        '${rank + 1}',
+                        style: theme.textTheme.labelLarge,
+                      ),
+                    ),
                     title: Text(
                       '${graph.graph.name} · ${pin.endpoint.transport.label}',
                       maxLines: 1,
@@ -90,7 +97,9 @@ class RouteSummary extends StatelessWidget {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          primary == null
+                          traffic.paused
+                              ? s.routeSingleMode
+                              : primary == null
                               ? s.routeGraphs
                               : s.routeDefaultName(primary.graph.name),
                           style: theme.textTheme.titleSmall,
@@ -102,7 +111,12 @@ class RouteSummary extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  if (primary != null) ...[
+                  if (traffic.paused)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: ResumeGraphs(state.websiteRules),
+                    ),
+                  if (primary != null && !traffic.paused) ...[
                     _ChainPreview(state, primary),
                     const SizedBox(height: 8),
                   ],
@@ -225,6 +239,13 @@ class _RouteDetailsState extends State<_RouteDetails> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (traffic.paused) ...[
+                        Text(
+                          s.routeSingleMode,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                        ResumeGraphs(store),
+                      ],
                       if (traffic.graphs.length == 1)
                         Text(graph.name, style: theme.textTheme.titleLarge)
                       else
@@ -310,7 +331,8 @@ class _RouteDetailsState extends State<_RouteDetails> {
             if (graph != null)
               TextButton.icon(
                 icon: const Icon(Icons.edit_outlined, size: 18),
-                onPressed: () => showGraphEditor(context, widget.state, graph),
+                onPressed: () =>
+                    showGraphEditor(context, widget.state, graph: graph),
                 label: Text(s.routeEdit),
               ),
             FilledButton(
