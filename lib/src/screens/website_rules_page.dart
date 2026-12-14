@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -16,6 +17,7 @@ import 'routing/common.dart';
 import 'routing/graph_panel.dart';
 import 'routing/preview_dialog.dart';
 import 'routing/probe_scheduler.dart';
+import 'routing/rule_limit_dialog.dart';
 
 /// Website rules, ordered routes and listener-owned health checks.
 class WebsiteRulesPage extends StatefulWidget {
@@ -127,12 +129,12 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
       builder: (context, _) {
         final store = state.websiteRules;
         final query = _filter.text.trim().toLowerCase();
-        final shown = [
-          for (final rule in store.rules)
-            if (query.isEmpty ||
-                _matches(rule, query, state, language, strings))
-              rule,
-        ];
+        final shown = query.isEmpty
+            ? store.rules
+            : [
+                for (final rule in store.rules)
+                  if (_matches(rule, query, state, language, strings)) rule,
+              ];
         final canRoute = store.supportsRouting;
         return Column(
           children: [
@@ -192,154 +194,209 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                 ),
               ),
             Expanded(
-              child: SingleChildScrollView(
-                key: PageStorageKey('website-routes-$_tab'),
-                padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 880),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (canRoute && _tab == 2)
-                          AgentAccess(state: state)
-                        else if (canRoute && _tab == 1)
-                          ProbeScheduler(state: state)
-                        else ...[
-                          if (canRoute) ...[
-                            GraphPanel(
-                              state: state,
-                              selected: _selected,
-                              onSelected: (id) =>
-                                  setState(() => _selected = id),
-                            ),
-                            const SizedBox(height: 24),
-                          ],
-                          SectionHeading(
-                            strings.websiteRules,
-                            large: !canRoute,
-                            subtitle: canRoute
-                                ? null
-                                : strings.websiteRulesHint,
-                            trailing: Wrap(
-                              spacing: 8,
-                              runSpacing: 6,
-                              alignment: WrapAlignment.end,
-                              children: [
-                                if (canRoute)
-                                  TextButton.icon(
-                                    icon: const Icon(
-                                      Icons.manage_search_outlined,
-                                      size: 18,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final side = math.max(16.0, (box.maxWidth - 880) / 2);
+                  return CustomScrollView(
+                    key: PageStorageKey('website-routes-$_tab'),
+                    slivers: [
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(side, 20, side, 0),
+                        sliver: SliverToBoxAdapter(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (canRoute && _tab == 2)
+                                AgentAccess(state: state)
+                              else if (canRoute && _tab == 1)
+                                ProbeScheduler(state: state)
+                              else ...[
+                                if (canRoute) ...[
+                                  GraphPanel(
+                                    state: state,
+                                    selected: _selected,
+                                    onSelected: (id) =>
+                                        setState(() => _selected = id),
+                                  ),
+                                  const SizedBox(height: 24),
+                                ],
+                                SectionHeading(
+                                  strings.websiteRules,
+                                  large: !canRoute,
+                                  subtitle: canRoute
+                                      ? null
+                                      : strings.websiteRulesHint,
+                                  trailing: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    alignment: WrapAlignment.end,
+                                    children: [
+                                      if (store.ruleLimit case final limit?)
+                                        TextButton.icon(
+                                          icon: const Icon(
+                                            Icons.tune,
+                                            size: 18,
+                                          ),
+                                          label: Text(
+                                            strings.websiteRuleLimitUsage(
+                                              store.rules.length,
+                                              limit,
+                                            ),
+                                          ),
+                                          onPressed: store.isBusy
+                                              ? null
+                                              : () => showDialog<void>(
+                                                  context: context,
+                                                  builder: (_) =>
+                                                      RuleLimitDialog(
+                                                        store: store,
+                                                        limit: limit,
+                                                      ),
+                                                ),
+                                        ),
+                                      if (canRoute)
+                                        TextButton.icon(
+                                          icon: const Icon(
+                                            Icons.manage_search_outlined,
+                                            size: 18,
+                                          ),
+                                          label: Text(strings.routeTest),
+                                          onPressed: () => showDialog<void>(
+                                            context: context,
+                                            builder: (_) =>
+                                                PreviewDialog(state: state),
+                                          ),
+                                        ),
+                                      FilledButton.tonalIcon(
+                                        onPressed: store.isBusy
+                                            ? null
+                                            : () => _edit(),
+                                        icon: const Icon(Icons.add, size: 18),
+                                        label: Text(strings.websiteAdd),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                if (store.loadError != null)
+                                  _LoadError(onRetry: store.load)
+                                else if (!store.isLoaded)
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 48),
+                                    child: Center(
+                                      child: CircularProgressIndicator(),
                                     ),
-                                    label: Text(strings.routeTest),
-                                    onPressed: () => showDialog<void>(
-                                      context: context,
-                                      builder: (_) =>
-                                          PreviewDialog(state: state),
+                                  )
+                                else if (store.rules.isEmpty)
+                                  _EmptyRules(onAdd: () => _edit())
+                                else ...[
+                                  if (store.rules.length >= _filterThreshold ||
+                                      _filter.text.isNotEmpty) ...[
+                                    TextField(
+                                      controller: _filter,
+                                      decoration: InputDecoration(
+                                        prefixIcon: const Icon(Icons.search),
+                                        suffixIcon: _filter.text.isEmpty
+                                            ? null
+                                            : IconButton(
+                                                icon: const Icon(
+                                                  Icons.close,
+                                                  size: 18,
+                                                ),
+                                                onPressed: _filter.clear,
+                                              ),
+                                        hintText: strings.websiteFilter,
+                                        isDense: true,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                  ],
+                                  if (shown.isEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 32,
+                                      ),
+                                      child: Text(
+                                        strings.websiteNoMatches,
+                                        textAlign: TextAlign.center,
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ),
+                                ],
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      if ((!canRoute || _tab == 0) &&
+                          store.isLoaded &&
+                          store.loadError == null)
+                        SliverPadding(
+                          padding: EdgeInsets.symmetric(horizontal: side),
+                          sliver: SliverList.builder(
+                            itemCount: shown.length,
+                            itemBuilder: (context, index) {
+                              final rule = shown[index];
+                              const radius = Radius.circular(12);
+                              return Material(
+                                key: ValueKey(rule.site),
+                                color: theme.cardColor,
+                                borderRadius: BorderRadius.vertical(
+                                  top: index == 0 ? radius : Radius.zero,
+                                  bottom: index == shown.length - 1
+                                      ? radius
+                                      : Radius.zero,
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: Column(
+                                  children: [
+                                    if (index > 0)
+                                      const Divider(indent: 72, endIndent: 16),
+                                    _RuleRow(
+                                      rule: rule,
+                                      enabled: !store.isBusy,
+                                      onEdit: () => _edit(rule),
+                                      onRemove: () => _remove(rule),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      if (!canRoute || _tab == 0)
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(side, 16, side, 24),
+                          sliver: SliverToBoxAdapter(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.info_outline,
+                                  size: 18,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    strings.websiteFooter,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
                                     ),
                                   ),
-                                FilledButton.tonalIcon(
-                                  onPressed: store.isBusy
-                                      ? null
-                                      : () => _edit(),
-                                  icon: const Icon(Icons.add, size: 18),
-                                  label: Text(strings.websiteAdd),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          if (store.loadError != null)
-                            _LoadError(onRetry: store.load)
-                          else if (!store.isLoaded)
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 48),
-                              child: Center(child: CircularProgressIndicator()),
-                            )
-                          else if (store.rules.isEmpty)
-                            _EmptyRules(onAdd: () => _edit())
-                          else ...[
-                            if (store.rules.length >= _filterThreshold) ...[
-                              TextField(
-                                controller: _filter,
-                                decoration: InputDecoration(
-                                  prefixIcon: const Icon(Icons.search),
-                                  suffixIcon: _filter.text.isEmpty
-                                      ? null
-                                      : IconButton(
-                                          icon: const Icon(
-                                            Icons.close,
-                                            size: 18,
-                                          ),
-                                          onPressed: _filter.clear,
-                                        ),
-                                  hintText: strings.websiteFilter,
-                                  isDense: true,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                            ],
-                            if (shown.isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 32,
-                                ),
-                                child: Text(
-                                  strings.websiteNoMatches,
-                                  textAlign: TextAlign.center,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              )
-                            else
-                              Card(
-                                child: Column(
-                                  children: [
-                                    for (final (index, rule)
-                                        in shown.indexed) ...[
-                                      if (index > 0)
-                                        const Divider(
-                                          indent: 72,
-                                          endIndent: 16,
-                                        ),
-                                      _RuleRow(
-                                        rule: rule,
-                                        enabled: !store.isBusy,
-                                        onEdit: () => _edit(rule),
-                                        onRemove: () => _remove(rule),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                          ],
-                          const SizedBox(height: 16),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(
-                                Icons.info_outline,
-                                size: 18,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  strings.websiteFooter,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
+                        )
+                      else
+                        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+                    ],
+                  );
+                },
               ),
             ),
           ],
@@ -751,14 +808,20 @@ class _RuleEditorState extends State<_RuleEditor> {
 
   bool get _editing => widget.rule != null;
 
-  bool get _coversSubdomains {
+  String get _hostnameInput {
     final text = _site.text.trim();
     final afterScheme = switch (text.indexOf('://')) {
       -1 => text,
       final index => text.substring(index + 3),
     };
-    return afterScheme.startsWith('*.');
+    final authorityEnd = afterScheme.indexOf(RegExp(r'[/#?]'));
+    return authorityEnd < 0
+        ? afterScheme
+        : afterScheme.substring(0, authorityEnd);
   }
+
+  bool get _coversSubdomains =>
+      _hostnameInput.startsWith('*.') && !_hostnameInput.contains('*', 2);
 
   void _toggleSubdomains(bool enabled) {
     final trimmed = _site.text.trim();
@@ -916,10 +979,10 @@ class _RuleEditorState extends State<_RuleEditor> {
                 onSubmitted: canSave ? (_) => _save(target) : null,
                 decoration: InputDecoration(
                   labelText: strings.websiteSite,
-                  hintText: '*.example.com:443',
+                  hintText: '*media*:443',
                   prefixIcon: const Icon(Icons.language),
                   helperText: strings.websiteSiteHint,
-                  helperMaxLines: 3,
+                  helperMaxLines: 5,
                   errorText: _error == WebsiteRuleError.invalidRule
                       ? strings.websiteInvalid
                       : null,
@@ -933,7 +996,11 @@ class _RuleEditorState extends State<_RuleEditor> {
                   label: Text('*. ${strings.websiteSubdomains}'),
                   selected: _coversSubdomains,
                   visualDensity: VisualDensity.compact,
-                  onSelected: _saving ? null : _toggleSubdomains,
+                  onSelected:
+                      _saving ||
+                          (!_coversSubdomains && _hostnameInput.contains('*'))
+                      ? null
+                      : _toggleSubdomains,
                 ),
               ),
               const SizedBox(height: 18),

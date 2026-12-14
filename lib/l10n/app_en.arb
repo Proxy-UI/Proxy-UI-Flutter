@@ -261,7 +261,7 @@
   "websiteFilter": "Filter rules",
   "websiteNoMatches": "No rules match this filter",
   "websiteSite": "Website",
-  "websiteSiteHint": "example.com · *.example.com for every subdomain · add :443 for one port. Pasted URLs keep their host and port.",
+  "websiteSiteHint": "Use *media* for hosts containing “media” and *.example.com for all subdomains. Add :443 to match one port. Pasted URLs keep their host and port.",
   "websiteRoute": "Route",
   "websiteDirect": "Direct",
   "websiteDirectHint": "Connect without a proxy",
@@ -299,10 +299,25 @@
       }
     }
   },
-  "websiteInvalid": "Enter a domain, *.domain, IP address or http(s) URL, optionally with :port.",
-  "websiteStoreError": "Could not save website rules. Check the profile folder and the limit of 256 rules.",
+  "websiteInvalid": "Enter a domain, hostname pattern with *, IP address or HTTP(S) URL, optionally with :port.",
+  "websiteStoreError": "Could not save website rules. Check the profile folder and its permissions.",
+  "websiteRuleLimit": "Website rule limit",
+  "websiteRuleLimitUsage": "{count} / {limit} rules",
+  "websiteInvalidRuleLimit": "Enter a whole number from 1 to 4,294,967,295.",
+  "websiteRuleLimitReached": "Raise the website rule limit or remove a rule before adding another.",
+  "websiteRuleLimitBelowCount": "Choose a limit at least as large as the number of saved rules.",
+  "@websiteRuleLimitUsage": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
   "websiteLoadError": "Could not read the website rules file.",
-  "websiteFooter": "Rules apply to HTTP, HTTPS and SOCKS5 connections opened after a change. The most specific rule wins: an exact host beats *.domain, and a rule with a port beats one without.",
+  "websiteFooter": "Rules apply to new HTTP, HTTPS and SOCKS5 connections. Exact hosts match first, then subdomain rules, then other patterns. Within each group, more literal text wins, then a port qualifier.",
   "localController": "Local control API",
   "localControllerHint": "Allow authenticated local agents to manage nodes, website rules, route graphs and health checks over MCP or REST.",
   "localControllerAddress": "Address",

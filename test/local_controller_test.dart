@@ -18,19 +18,20 @@ class _Network extends HttpOverrides {}
 
 /// Native rules and controller in a temporary profile; a fake proxy otherwise.
 class _Proxy extends FakeProxyService {
-  _Proxy(this.directory);
+  _Proxy(this.directory, this.operations);
   final Directory directory;
+  final NativeProxyOperations operations;
 
   @override
   Future<Map<String, dynamic>> websiteRules(Map<String, Object?> change) =>
-      NativeProxyOperations.shared.run(
+      operations.run(
         'site_rules',
         arguments: {'directory': directory.path, ...change},
       );
 
   @override
   Future<Map<String, dynamic>> localController(Map<String, Object?> request) =>
-      NativeProxyOperations.shared.run(
+      operations.run(
         'local_controller',
         arguments: {
           ...request,
@@ -51,7 +52,9 @@ void main() {
   test(
     'authenticated requests use the live catalogue, switch through the provider and edit the shown rules',
     () async {
-      DynamicLibrary.open(library!);
+      final operations = NativeProxyOperations(
+        library: DynamicLibrary.open(library!),
+      );
       final catalogue = sampleCatalogue();
       final first = catalogue.nodes.first;
       final next = catalogue.nodes.last;
@@ -62,7 +65,7 @@ void main() {
         'website-rule-profile-',
       );
       addTearDown(() => directory.delete(recursive: true));
-      final proxy = _Proxy(directory);
+      final proxy = _Proxy(directory, operations);
       final state = ProxyState(service: proxy);
       addTearDown(state.dispose);
       final initialized = Completer<void>();
@@ -130,7 +133,7 @@ void main() {
             ],
           }),
         );
-        final dashboard = await NativeProxyOperations.shared.run(
+        final dashboard = await operations.run(
           'traffic_usage',
           arguments: {'directory': directory.path},
         );
@@ -146,8 +149,22 @@ void main() {
           (list['nodes'] as List).map((n) => n['id']),
           contains(next.nodeId),
         );
+        await state.websiteRules.load();
+        expect(state.websiteRules.ruleLimit, 1024);
+        expect(await state.websiteRules.setRuleLimit(2048), isNull);
+        expect((await request('rules/limit')).$2['rule_limit'], 2048);
+        expect(
+          (await request(
+            'rules/limit',
+            method: 'PUT',
+            body: {'rule_limit': 4096},
+          )).$1,
+          200,
+        );
+        expect(state.websiteRules.ruleLimit, 4096);
+
         final rule = {
-          'site': 'https://web.example/docs',
+          'site': 'https://*web*.example/docs',
           'target': {
             'action': 'node',
             'node_id': next.nodeId,
@@ -157,14 +174,18 @@ void main() {
         expect((await request('rules', method: 'PUT', body: rule)).$1, 200);
         // The page shows API edits without reloading.
         final shown = state.websiteRules.rules.single;
-        expect(shown.site, 'web.example:443');
+        expect(shown.site, '*web*.example:443');
         expect((shown.target as NodeTarget).endpoint.port, next.port);
         expect((await request('rules')).$2['rules'], hasLength(1));
+        expect(
+          (await state.websiteRules.resolve('https://myweb.example')).rule,
+          '*web*.example:443',
+        );
         expect(
           (await request(
             'rules',
             method: 'DELETE',
-            body: {'site': 'web.example:443'},
+            body: {'site': '*web*.example:443'},
           )).$2['rules'],
           isEmpty,
         );
@@ -262,6 +283,7 @@ void main() {
         await controller.stop();
         await controller.start();
         expect((controller.url, controller.token), (url, token));
+        expect((await request('rules/limit')).$2['rule_limit'], 4096);
         await controller.issueNewToken();
         expect((await request('nodes', token: token)).$1, 401);
         expect((await request('status')).$1, 200);
