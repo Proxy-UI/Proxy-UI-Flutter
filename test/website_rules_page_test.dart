@@ -20,6 +20,7 @@ class _Rules extends FakeProxyService {
   final graphs = <String, Map>{};
   String? defaultId;
   bool enabled = true;
+  int ruleLimit = 1024;
   final changes = <Map<String, Object?>>[];
   final rules = <String, Map<String, Object?>>{};
 
@@ -36,6 +37,10 @@ class _Rules extends FakeProxyService {
         if (change['make_default'] == true) defaultId = id;
       case 'set_enabled':
         enabled = change['enabled'] as bool;
+      case 'set_rule_limit':
+        final limit = change['rule_limit'] as int;
+        if (limit < rules.length) return {'Err': 'rule_limit_below_count'};
+        ruleLimit = limit;
       case 'set' when site == 'not a site':
         return {'Err': 'invalid_rule'};
       case 'set':
@@ -49,6 +54,7 @@ class _Rules extends FakeProxyService {
     return {
       'Ok': {
         'rules': rules.values.toList(),
+        'rule_limit': ruleLimit,
         if (routing) ...{
           'graphs': graphs.values.toList(),
           'default_graph': defaultId,
@@ -167,6 +173,62 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.rules, isEmpty);
     expect(find.text('No website rules yet'), findsOneWidget);
+  });
+
+  testWidgets('rule limit can be raised with a large saved list', (
+    tester,
+  ) async {
+    final service = _Rules();
+    for (var i = 0; i < 1024; i++) {
+      final site = 'host-$i.example';
+      service.rules[site] = {
+        'site': site,
+        'target': {'action': 'direct'},
+      };
+    }
+    await showRules(tester, service);
+    expect(find.text('host-1023.example'), findsNothing);
+    await tester.tap(find.text('1024 / 1024 rules'));
+    await tester.pumpAndSettle();
+    final input = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(input, '1');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Choose a limit at least as large as the number of saved rules.',
+      ),
+      findsOneWidget,
+    );
+    await tester.enterText(input, '2048');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('1024 / 2048 rules'), findsOneWidget);
+
+    await tester.tap(find.text('Add rule'));
+    await tester.pumpAndSettle();
+    await tester.enterText(input, '*media*');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('1025 / 2048 rules'), findsOneWidget);
+    expect(service.rules.containsKey('*media*'), isTrue);
+
+    // A controller edit may drop the list below the filter threshold.
+    await tester.enterText(find.byType(TextField), 'host-1023');
+    await tester.pumpAndSettle();
+    service.rules.removeWhere((site, _) => site != '*media*');
+    final state = tester
+        .element(find.byType(WebsiteRulesPage))
+        .read<ProxyState>();
+    await state.websiteRules.load();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Edit rule'), findsOneWidget);
   });
 
   testWidgets(

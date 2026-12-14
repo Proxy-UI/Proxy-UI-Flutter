@@ -83,7 +83,10 @@ Android retains `com.proxyui.proxy_ui`, Apple direct apps retain
 
 On Windows, Linux, direct-download macOS and Android, open **Website rules → Route graphs** (2.1.0 with native 0.7.0).
 Choose up to eight endpoints in priority order and set a timeout per node.
-You can make a graph the default for unmatched sites. A domain or `*.example.org:443` can use a different graph, a pinned TCP/QUIC node or a direct connection.
+You can make a graph the default for unmatched sites. An exact domain, `*.example.org:443` for subdomains on port 443, or a hostname
+glob such as `*media*` can use a different graph, a pinned TCP/QUIC node or a
+direct connection. Select the rule count in **Website rules** to change the
+profile's 1024-rule default. The app rejects a limit below the saved rule count.
 **Test URL** matches the host and effective port without sending traffic. URL paths and queries are ignored.
 
 When setup fails, the next eligible node takes over. If all nodes fail the connection stops.

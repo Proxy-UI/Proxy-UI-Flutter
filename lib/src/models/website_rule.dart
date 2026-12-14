@@ -86,7 +86,7 @@ class WebsiteRule {
   final RuleTarget target;
 
   /// `*.example.com` covers every subdomain, not the domain itself.
-  bool get coversSubdomains => site.startsWith('*.');
+  bool get coversSubdomains => site.startsWith('*.') && !site.contains('*', 2);
 
   static final _port = RegExp(r':(\d+)$');
 
@@ -97,7 +97,7 @@ class WebsiteRule {
     return match == null ? null : int.parse(match[1]!);
   }
 
-  /// The host without the wildcard or the port.
+  /// The saved hostname or pattern without the port or the subdomain marker.
   String get host {
     var host = coversSubdomains ? site.substring(2) : site;
     final match = _port.firstMatch(host);

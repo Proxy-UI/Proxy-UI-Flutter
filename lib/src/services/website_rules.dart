@@ -9,6 +9,9 @@ import '../models/website_rule.dart';
 
 enum WebsiteRuleError {
   invalidRule,
+  invalidRuleLimit,
+  ruleLimitReached,
+  ruleLimitBelowCount,
   invalidGraph,
   inUse,
   invalidPolicy,
@@ -17,6 +20,9 @@ enum WebsiteRuleError {
 
   static WebsiteRuleError fromKind(Object? kind) => switch (kind) {
     'invalid_rule' => invalidRule,
+    'invalid_rule_limit' => invalidRuleLimit,
+    'rule_limit_reached' => ruleLimitReached,
+    'rule_limit_below_count' => ruleLimitBelowCount,
     'invalid_graph' || 'unknown_graph' || 'unknown_node' => invalidGraph,
     'route_in_use' => inUse,
     'invalid_policy' => invalidPolicy,
@@ -32,6 +38,7 @@ class WebsiteRules extends ChangeNotifier {
 
   final ProxyService _service;
   List<WebsiteRule> _rules = const [];
+  int? _ruleLimit;
   List<RouteGraph> _graphs = const [];
   RouteStatus _status = const RouteStatus();
   ProbePolicy _policy = const ProbePolicy();
@@ -136,6 +143,7 @@ class WebsiteRules extends ChangeNotifier {
   }
 
   List<WebsiteRule> get rules => _rules;
+  int? get ruleLimit => _ruleLimit;
   List<RouteGraph> get graphs => _graphs;
   RouteStatus get status => _status;
   ProbePolicy get policy => _policy;
@@ -190,6 +198,9 @@ class WebsiteRules extends ChangeNotifier {
     'site': site,
     'target': target.toJson(),
   });
+
+  Future<WebsiteRuleError?> setRuleLimit(int limit) =>
+      _apply({'action': 'set_rule_limit', 'rule_limit': limit});
 
   Future<WebsiteRuleError?> remove(String site) =>
       _apply({'action': 'remove', 'site': site});
@@ -273,6 +284,7 @@ class WebsiteRules extends ChangeNotifier {
       _flows = _running && _canSample == true ? parseFlows(rows) : null;
     }
     _rules = rules;
+    _ruleLimit = json['rule_limit'] as int? ?? _ruleLimit;
     _graphs = graphs;
     _policy = policy;
     _defaultId = defaultId;

@@ -11,6 +11,9 @@ import 'pin_info.dart';
 String routeError(AppLocalizations s, WebsiteRuleError error) =>
     switch (error) {
       WebsiteRuleError.invalidRule => s.websiteInvalid,
+      WebsiteRuleError.invalidRuleLimit => s.websiteInvalidRuleLimit,
+      WebsiteRuleError.ruleLimitReached => s.websiteRuleLimitReached,
+      WebsiteRuleError.ruleLimitBelowCount => s.websiteRuleLimitBelowCount,
       WebsiteRuleError.invalidGraph => s.routeInvalidGraph,
       WebsiteRuleError.inUse => s.routeInUse,
       WebsiteRuleError.invalidPolicy => s.routeBadPolicy,
