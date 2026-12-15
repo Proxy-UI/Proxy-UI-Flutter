@@ -98,6 +98,16 @@ void main() {
     final expanded = snapshot.withVerifiedPaths([tcp]);
     expect(expanded.map((pin) => pin.key), [tcp.key, quic.key]);
     expect(snapshot.withVerifiedPaths(expanded).length, 2);
+    const alternateId = NodeTarget(
+      'another',
+      UpstreamEndpoint('EDGE.example.', 1081, UpstreamTransport.quic),
+    );
+    expect(snapshot.withVerifiedPaths([tcp, alternateId]), [tcp, alternateId]);
+    expect(
+      () => snapshot.selection(null)!.candidates.clear(),
+      throwsUnsupportedError,
+    );
+    expect(() => snapshot.settings('g')!.clear(), throwsUnsupportedError);
     const unrelated = NodeTarget(
       'a',
       UpstreamEndpoint('edge.example', 1080, UpstreamTransport.tcp),
@@ -139,6 +149,15 @@ void main() {
           ],
         },
       );
+      final second = AccessSnapshot.fromJson({
+        ...state(1),
+        'policy': snapshot.edit(graphId: 'other', settings: {'id': 'other'}),
+      });
+      final retained = second.edit(graphId: 'g', settings: {'id': 'g'});
+      expect((retained['graphs'] as List).map((g) => g['id']), ['g', 'other']);
+      expect(second.edit(graphId: 'g', settings: null)['graphs'], [
+        {'id': 'other'},
+      ]);
       expect(edited['future'], 2);
       expect(edited['upstream'], snapshot.policy['upstream']);
       expect((edited['graphs'] as List).single['min_wire'], 'v3');
@@ -169,8 +188,20 @@ void main() {
       await access.read();
       expect(access.snapshot, isNull);
       expect(access.loadError, AccessFailure.unsupported);
+      const original = RouteGraph(
+        id: 'g',
+        name: 'G',
+        chain: [quic, tcp],
+        timeoutMs: 2000,
+      );
+      expect(access.next(original, const RouteStatus()), isNull);
+      await access.read();
+      expect(access.next(original, const RouteStatus()), isNull);
       expect(await access.refreshNode('a'), AccessFailure.unsupported);
       expect(access.busy, isFalse);
+      native.legacy = false;
+      expect(await access.apply({}), isNull);
+      expect(access.next(original, const RouteStatus()), 1);
     },
   );
 }

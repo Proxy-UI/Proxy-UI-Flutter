@@ -134,11 +134,11 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return ListenableBuilder(
-      listenable: Listenable.merge([state.websiteRules, state.access, _filter]),
+      listenable: Listenable.merge([state.websiteRules, _filter]),
       builder: (context, _) {
         final store = state.websiteRules;
         final query = _filter.text.trim().toLowerCase();
-        final shown = query.isEmpty
+        final shown = query.isEmpty || (_tab != 0 && store.supportsRouting)
             ? store.rules
             : [
                 for (final rule in store.rules)
@@ -214,28 +214,45 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
               child: LayoutBuilder(
                 builder: (context, box) {
                   final side = math.max(16.0, (box.maxWidth - 880) / 2);
+                  final key = PageStorageKey('website-routes-$_tab');
+                  final inset = EdgeInsets.fromLTRB(side, 20, side, 0);
+                  if (canRoute && _tab == 3) {
+                    return CustomScrollView(
+                      key: key,
+                      slivers: [
+                        SliverPadding(
+                          padding: inset,
+                          sliver: ListenableBuilder(
+                            listenable: state.access,
+                            builder: (_, _) => AccessPanel(state: state),
+                          ),
+                        ),
+                      ],
+                    );
+                  }
                   return CustomScrollView(
-                    key: PageStorageKey('website-routes-$_tab'),
+                    key: key,
                     slivers: [
                       SliverPadding(
-                        padding: EdgeInsets.fromLTRB(side, 20, side, 0),
+                        padding: inset,
                         sliver: SliverToBoxAdapter(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (canRoute && _tab == 3)
-                                AccessPanel(state: state)
-                              else if (canRoute && _tab == 2)
+                              if (canRoute && _tab == 2)
                                 AgentAccess(state: state)
                               else if (canRoute && _tab == 1)
                                 ProbeScheduler(state: state)
                               else ...[
                                 if (canRoute) ...[
-                                  GraphPanel(
-                                    state: state,
-                                    selected: _selected,
-                                    onSelected: (id) =>
-                                        setState(() => _selected = id),
+                                  ListenableBuilder(
+                                    listenable: state.access,
+                                    builder: (_, _) => GraphPanel(
+                                      state: state,
+                                      selected: _selected,
+                                      onSelected: (id) =>
+                                          setState(() => _selected = id),
+                                    ),
                                   ),
                                   const SizedBox(height: 24),
                                 ],

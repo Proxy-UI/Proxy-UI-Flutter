@@ -100,6 +100,9 @@ with stalled downloads. The original graph order remains in force until you
 enable **Skip isolated paths** for that graph. You can group adjacent entries
 at the same priority to let the client compare them. After changing a chain,
 review its pins in **Access** before using its adaptive policy again.
+Editing a policy keeps legacy permission tied to the exact saved endpoint,
+including the port. If a status refresh fails, affected graphs show that
+forwarding status is unavailable until a fresh reading arrives.
 
 Choose **Automatic** for an ordinary upstream to allow verified alternatives
 on the same node. Select the permitted endpoints and mark only known legacy

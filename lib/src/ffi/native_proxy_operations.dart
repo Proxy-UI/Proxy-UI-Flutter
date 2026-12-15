@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
@@ -64,17 +65,33 @@ class NativeProxyOperations {
   }
 
   void _onResult(int id, Pointer<Utf8> pointer) {
+    final completer = _pending.remove(id);
     try {
-      final result = jsonDecode(pointer.toDartString()) as Map<String, dynamic>;
-      final completer = _pending.remove(id);
       if (completer == null) return;
-      if (result['type'] == 'complete') {
-        completer.complete(result['data'] as Map<String, dynamic>);
+      final raw = pointer.toDartString();
+      // Large graph snapshots can include several services for each pin.
+      // Only a Dart string crosses the isolate boundary. Release the native
+      // buffer before waiting for any background work.
+      if (raw.length >= 64 * 1024) {
+        completer.complete(_decodeLarge(raw));
       } else {
-        completer.completeError(StateError('${result['message']}'));
+        completer.complete(_decode(raw));
       }
+    } catch (error, stack) {
+      completer?.completeError(error, stack);
     } finally {
       _free(pointer);
     }
   }
+}
+
+Future<Map<String, dynamic>> _decodeLarge(String raw) =>
+    Isolate.run(() => _decode(raw));
+
+Map<String, dynamic> _decode(String raw) {
+  final result = jsonDecode(raw) as Map<String, dynamic>;
+  if (result['type'] != 'complete') {
+    throw StateError('${result['message']}');
+  }
+  return result['data'] as Map<String, dynamic>;
 }

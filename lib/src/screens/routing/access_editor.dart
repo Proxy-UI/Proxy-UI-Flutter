@@ -67,7 +67,9 @@ class _AccessEditorState extends State<_AccessEditor> {
     _budget = TextEditingController(
       text: (prior?['setup_budget_ms'] ?? 4000).toString(),
     );
+    final List<NodeTarget> savedPins;
     if (graph != null) {
+      savedPins = graph.chain;
       _options = List.of(graph.chain);
       _enabled = {for (final pin in _options) pin.key};
     } else {
@@ -88,24 +90,24 @@ class _AccessEditorState extends State<_AccessEditor> {
           prior?['node_id'] as String? ??
           exact?.nodeId ??
           'manual-${anchor.address}';
-      _options = [NodeTarget(id, anchor)];
+      savedPins = [
+        for (final e in prior?['endpoints'] as List? ?? const [])
+          NodeTarget.fromPin({...e as Map, 'node_id': id}),
+      ];
+      // Saved endpoints may differ in DNS case or a final dot. Keep every
+      // approved spelling and its original baseline index on a no-op save.
+      _options = savedPins.isEmpty
+          ? [NodeTarget(id, anchor)]
+          : List.of(savedPins);
+      final sockets = {for (final pin in _options) socketKey(pin.endpoint)};
       void add(UpstreamEndpoint e) {
         if (e.host == anchor.host &&
-            !_options.any((p) => sameSocket(p.endpoint, e)) &&
-            _options.length < 8) {
+            _options.length < 8 &&
+            sockets.add(socketKey(e))) {
           _options.add(NodeTarget(id, e));
         }
       }
 
-      for (final e in prior?['endpoints'] as List? ?? const []) {
-        add(
-          UpstreamEndpoint(
-            e['host'] as String,
-            e['port'] as int,
-            UpstreamTransport.values.byName(e['transport'] as String),
-          ),
-        );
-      }
       _enabled = {for (final p in _options) p.key};
       if (exact != null && exact.nodeId == id) {
         for (final endpoint in widget.state.endpointsOf(exact)) {
@@ -132,7 +134,7 @@ class _AccessEditorState extends State<_AccessEditor> {
       if (!rebound && !_secure)
         for (final i
             in (prior?['legacy_baseline'] as List? ?? const []).cast<int>())
-          if (i >= 0 && i < _options.length) _options[i].key,
+          if (i >= 0 && i < savedPins.length) savedPins[i].key,
     };
   }
 

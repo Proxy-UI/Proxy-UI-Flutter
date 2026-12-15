@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../ffi/native_proxy_operations.dart';
 import '../ffi/proxy_service.dart';
 import '../models/adaptive_access.dart';
+import '../models/route_graph.dart';
 
 enum AccessFailure {
   unsupported,
@@ -32,6 +33,26 @@ class AdaptiveAccess extends ChangeNotifier {
   bool _disposed = false;
   bool _reading = false;
   int _revision = 0;
+  Set<String> _unconfirmed = const {};
+
+  /// A failed poll cannot turn a previously isolated primary into a healthy
+  /// prediction just because the independent entry check still has a Pong.
+  int? next(RouteGraph graph, RouteStatus status) {
+    if (_unconfirmed.contains(graph.id)) return null;
+    return snapshot?.next(graph, status) ?? status.next(graph);
+  }
+
+  void _publish(AccessSnapshot? next, AccessFailure? error) {
+    if (next != null) {
+      _unconfirmed = const {};
+    } else if (snapshot case final previous?) {
+      _unconfirmed = {
+        for (final graph in previous.graphs) graph['id'] as String,
+      };
+    }
+    snapshot = next;
+    loadError = error;
+  }
 
   Future<void> read() async {
     if (_disposed || _reading || busy) return;
@@ -57,8 +78,7 @@ class AdaptiveAccess extends ChangeNotifier {
       _reading = false;
     }
     if (_disposed || revision != _revision) return;
-    snapshot = next;
-    loadError = error;
+    _publish(next, error);
     notifyListeners();
   }
 
@@ -76,8 +96,7 @@ class AdaptiveAccess extends ChangeNotifier {
       final result = await _service.accessOperation(op, args);
       if (result['Err'] != null) return AccessFailure.parse(result['Err']);
       if (!_disposed && op == 'access_apply_v1') {
-        snapshot = AccessSnapshot.fromJson(result['Ok'] as Map);
-        loadError = null;
+        _publish(AccessSnapshot.fromJson(result['Ok'] as Map), null);
       }
       return null;
     } on NativeOperationRejected {

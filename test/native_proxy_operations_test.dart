@@ -11,6 +11,68 @@ import 'package:proxy_ui/src/models/route_graph.dart';
 void main() {
   final path = Platform.environment['CIPHERRELAY_NATIVE_TEST_LIB'];
   test(
+    'large access snapshots retain their own response through concurrent callbacks',
+    () async {
+      final ops = NativeProxyOperations(library: DynamicLibrary.open(path!));
+      final profile = await Directory.systemTemp.createTemp('access-status-');
+      addTearDown(() => profile.delete(recursive: true));
+      final origin = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(origin.close);
+      final pins = [
+        for (var i = 0; i < 8; i++)
+          {
+            'node_id': 'loop-$i',
+            'host': '127.0.0.${i + 1}',
+            'port': origin.port,
+            'transport': 'tcp',
+          },
+      ];
+      final policies = <AccessMap>[];
+      for (var i = 0; i < 14; i++) {
+        final graph = {
+          'id': 'g$i',
+          'name': 'Graph $i',
+          'connect_timeout_ms': 1000,
+          'chain': pins,
+        };
+        final result = await ops.run(
+          'site_rules',
+          arguments: {
+            'action': 'set_graph',
+            'directory': profile.path,
+            'graph': graph,
+          },
+        );
+        expect(result['Err'], isNull);
+        policies.add({'id': graph['id'], 'quality_failover': true});
+      }
+      final edit = {
+        'expected_generation': 0,
+        'expected_chains': [for (final _ in policies) pins],
+        'policy': {'version': 1, 'graphs': policies},
+      };
+      final arguments = {'directory': profile.path, 'update': edit};
+      final applied = await ops.run('access_apply_v1', arguments: arguments);
+      expect(jsonEncode(applied).length, greaterThan(65536));
+      final results = await Future.wait([
+        ops.run('access_status_v1', arguments: {'directory': profile.path}),
+        ops.run('access_apply_v1', arguments: arguments),
+      ]).timeout(const Duration(seconds: 10));
+      final snapshot = AccessSnapshot.fromJson(results.first['Ok'] as Map);
+      expect(snapshot.generation, 1);
+      expect(snapshot.selections, hasLength(policies.length * 2));
+      expect(snapshot.decisions('g13').map((e) => e.service), ['tcp', 'dns']);
+      expect(
+        snapshot.selection('g13', 'dns')?.candidates.last.pin.toPin(),
+        pins.last,
+      );
+      expect(results.last['Err'], 'access_conflict');
+    },
+    skip: path == null
+        ? 'Set CIPHERRELAY_NATIVE_TEST_LIB to the fresh library'
+        : false,
+  );
+  test(
     'native worker callbacks retain handles and own subscription lifetime',
     () async {
       final library = DynamicLibrary.open(path!);

@@ -773,6 +773,7 @@
   "accessReviewGraph": "修改端点后，这张图会暂时停用。请到「接入策略」核对新顺序并重新保存。",
   "accessUnbound": "已保存端点有变化。请核对当前顺序并重新保存。",
   "accessInactive": "切回原地址后此策略才会生效。",
+  "accessStatusUnknown": "暂时无法读取转发状态，等待下次更新。",
   "accessUnknown": "请升级原生库或在空闲时重试。原设置未变。",
   "accessConflict": "策略或路由图已变化，请重新加载并核对。",
   "accessMinimum": "已保存的版本下限要求使用 v3。请选择 v3 或明确重置下限。",

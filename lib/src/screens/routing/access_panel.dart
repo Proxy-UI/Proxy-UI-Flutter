@@ -61,7 +61,7 @@ class AccessPanel extends StatelessWidget {
     final store = state.access;
     final view = store.snapshot;
     if (view == null) {
-      return Column(
+      return SliverList.list(
         children: [
           if (store.loadError case final error?) ...[
             Text(_message(s, error)),
@@ -77,8 +77,8 @@ class AccessPanel extends StatelessWidget {
     final other =
         saved != null &&
         (configured == null || !sameSocket(configured, saved.endpoint));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final ids = {for (final graph in graphs) graph.id};
+    return SliverList.list(
       children: [
         SectionHeading(
           s.accessHeading,
@@ -120,7 +120,7 @@ class AccessPanel extends StatelessWidget {
             graph: graph,
           ),
         for (final stale in view.graphs)
-          if (!graphs.any((g) => g.id == stale['id']))
+          if (!ids.contains(stale['id']))
             ListTile(
               title: Text(stale['id'] as String),
               subtitle: Text(s.accessUnbound),
@@ -193,9 +193,7 @@ class _ScopeCard extends StatelessWidget {
     final s = context.l10n;
     final id = graph?.id;
     final settings = replace ? null : view.settings(id);
-    final decisions = replace
-        ? const <AccessSelection>[]
-        : view.selections.where((d) => d.graphId == id).toList();
+    final decisions = replace ? const <AccessSelection>[] : view.decisions(id);
     final first = decisions.firstOrNull;
     final endpoint = savedOnly
         ? first?.candidates.firstOrNull?.pin.endpoint

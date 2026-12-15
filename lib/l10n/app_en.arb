@@ -1622,6 +1622,7 @@
   "accessReviewGraph": "Changing these endpoints pauses this graph until you review and save it under Access.",
   "accessUnbound": "The saved endpoints changed. Review the current order and save again.",
   "accessInactive": "Select the original address to use this policy.",
+  "accessStatusUnknown": "Forwarding status unavailable. Waiting for the next check.",
   "accessUnknown": "Update the native library or retry when it is idle. Existing settings are unchanged.",
   "accessConflict": "The policy or graph has changed. Reload and review before saving.",
   "accessMinimum": "A saved minimum requires v3. Choose v3 or explicitly reset it.",

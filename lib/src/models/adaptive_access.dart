@@ -1,5 +1,3 @@
-import 'package:flutter/foundation.dart';
-
 import 'route_graph.dart';
 import 'upstream_endpoint.dart';
 import 'website_rule.dart';
@@ -8,6 +6,19 @@ typedef AccessMap = Map<String, Object?>;
 
 bool sameSocket(UpstreamEndpoint a, UpstreamEndpoint b) =>
     a.host == b.host && a.port == b.port && a.transport == b.transport;
+
+(String, int, UpstreamTransport) socketKey(UpstreamEndpoint endpoint) {
+  final host = endpoint.host;
+  var end = host.length;
+  while (end > 0 && host.codeUnitAt(end - 1) == 46) {
+    end--;
+  }
+  return (
+    host.substring(0, end).toLowerCase(),
+    endpoint.port,
+    endpoint.transport,
+  );
+}
 
 enum ForwardingQuality {
   unknown,
@@ -63,10 +74,10 @@ class AccessSelection {
       bound = json['bound'] == true,
       reason = json['reason'] as String,
       selected = json['selected'] as int?,
-      candidates = [
+      candidates = List.unmodifiable([
         for (final row in json['candidates'] as List)
           AccessPath.fromJson(row as Map),
-      ];
+      ]);
 
   final String? graphId;
   final String service, reason;
@@ -77,10 +88,13 @@ class AccessSelection {
   bool matches(RouteGraph graph) =>
       graphId == graph.id && matchesPins(graph.chain);
 
-  bool matchesPins(List<NodeTarget> pins) => listEquals(
-    [for (final pin in pins) pin.key],
-    [for (final c in candidates) c.pin.key],
-  );
+  bool matchesPins(List<NodeTarget> pins) {
+    if (pins.length != candidates.length) return false;
+    for (var i = 0; i < pins.length; i++) {
+      if (pins[i].key != candidates[i].pin.key) return false;
+    }
+    return true;
+  }
 
   AccessPath? get choice {
     final index = selected;
@@ -96,14 +110,23 @@ class AccessSnapshot {
   AccessSnapshot.fromJson(Map json)
     : generation = json['generation'] as int,
       running = json['running'] == true,
-      policy = AccessMap.from(json['policy'] as Map),
-      locked = Set<String>.from(json['locked_nodes'] as List? ?? const []),
-      selections = [
+      policy = AccessMap.unmodifiable(json['policy'] as Map),
+      locked = Set<String>.unmodifiable(
+        (json['locked_nodes'] as List?)?.cast<String>() ?? const <String>[],
+      ),
+      selections = List.unmodifiable([
         for (final row in json['selections'] as List)
           AccessSelection.fromJson(row as Map),
-      ] {
+      ]) {
     if (policy['version'] != 1) {
       throw const FormatException('Unknown policy version');
+    }
+    for (final selection in selections) {
+      final services = _byGraph[selection.graphId] ??= {};
+      if (services.containsKey(selection.service)) {
+        throw const FormatException('Duplicate access decision');
+      }
+      services[selection.service] = selection;
     }
   }
 
@@ -113,21 +136,24 @@ class AccessSnapshot {
   final Set<String> locked;
   final List<AccessSelection> selections;
 
-  AccessSelection? selection(String? graphId, [String service = 'tcp']) =>
-      selections
-          .where((s) => s.graphId == graphId && s.service == service)
-          .firstOrNull;
+  final _byGraph = <String?, Map<String, AccessSelection>>{};
 
-  late final List<AccessMap> graphs = [
+  Iterable<AccessSelection> decisions(String? graphId) =>
+      _byGraph[graphId]?.values ?? const [];
+
+  AccessSelection? selection(String? graphId, [String service = 'tcp']) =>
+      _byGraph[graphId]?[service];
+
+  late final List<AccessMap> graphs = List.unmodifiable([
     for (final g in policy['graphs'] as List? ?? const [])
-      AccessMap.from(g as Map),
-  ];
-  late final _byId = {for (final g in graphs) g['id']: g};
-  AccessMap? settings(String? id) {
-    if (id != null) return _byId[id];
-    final value = policy['upstream'];
-    return value is Map ? AccessMap.from(value) : null;
-  }
+      AccessMap.unmodifiable(g as Map),
+  ]);
+  late final _byId = {
+    for (final g in graphs) g['id'] as String: g,
+    if (policy['upstream'] case final Map upstream)
+      null: AccessMap.unmodifiable(upstream),
+  };
+  AccessMap? settings(String? id) => _byId[id];
 
   bool skipsIsolated(String? id) {
     if (id == null) return settings(null)?['mode'] == 'auto';
@@ -154,8 +180,10 @@ class AccessSnapshot {
     if (!running || upstream == null || !upstream.bound || pins.length >= 8) {
       return pins;
     }
-    final available = upstream.candidates.where((p) => p.verified).toList();
-    final seen = {for (final p in pins) p.key};
+    final available = upstream.candidates.where((p) => p.verified);
+    // Routing requires distinct sockets even if two catalogue entries have
+    // different IDs. Authorization still requires an exact saved pin below.
+    final seen = {for (final p in pins) socketKey(p.endpoint)};
     final expanded = <NodeTarget>[];
     for (final pin in pins) {
       expanded.add(pin);
@@ -165,7 +193,7 @@ class AccessSnapshot {
         if (seen.length < 8 &&
             pin.nodeId == p.nodeId &&
             pin.endpoint.host == p.endpoint.host &&
-            seen.add(p.key)) {
+            seen.add(socketKey(p.endpoint))) {
           expanded.add(p);
         }
       }
@@ -179,8 +207,8 @@ class AccessSnapshot {
       ...policy,
       'graphs': [
         for (final g in graphs)
-          if (g['id'] != graphId) g,
-        ?settings,
+          if (g['id'] == graphId) ?settings else g,
+        if (!_byId.containsKey(graphId)) ?settings,
       ],
     };
   }

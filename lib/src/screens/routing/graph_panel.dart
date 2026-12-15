@@ -259,7 +259,7 @@ class _ChainState extends State<_Chain> {
     final skips = access?.skipsIsolated(graph.id) == true;
     final next = widget.state.websiteRules.graphsPaused
         ? -1
-        : access?.next(graph, status) ?? status.next(graph);
+        : widget.state.access.next(graph, status);
     final traffic = widget.state.websiteRules.traffic.value;
     final flows = traffic.available ? traffic.find(graph.id) : null;
     return CustomPaint(
@@ -535,11 +535,11 @@ class _ExitSummary extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final view = state.access.snapshot;
     final decision = view?.selection(graph.id);
-    final next =
-        view?.next(graph, state.websiteRules.status) ??
-        state.websiteRules.status.next(graph);
+    final next = state.access.next(graph, state.websiteRules.status);
     final message = state.websiteRules.graphsPaused
         ? s.accessPaused
+        : next == null
+        ? s.accessStatusUnknown
         : decision != null &&
               view?.settings(graph.id) != null &&
               (!decision.bound || !decision.matches(graph))
@@ -554,20 +554,28 @@ class _ExitSummary extends StatelessWidget {
       child: Row(
         children: [
           Icon(
-            next < 0
+            next == null
+                ? Icons.help_outline
+                : next < 0
                 ? Icons.cloud_off
                 : next == 0
                 ? Icons.route_outlined
                 : Icons.hub_outlined,
             size: 18,
-            color: next == 0 ? scheme.primary : scheme.error,
+            color: next == null
+                ? scheme.onSurfaceVariant
+                : next == 0
+                ? scheme.primary
+                : scheme.error,
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: next < 0 ? scheme.error : scheme.onSurfaceVariant,
+                color: next != null && next < 0
+                    ? scheme.error
+                    : scheme.onSurfaceVariant,
               ),
             ),
           ),

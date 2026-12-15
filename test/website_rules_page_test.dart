@@ -182,6 +182,43 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a saved baseline follows the exact port through an editor round trip',
+    (tester) async {
+      final service = _Rules(routing: true);
+      SharedPreferences.setMockInitialValues(
+        samplePreferences(sampleCatalogue(), current: '198.51.100.25:1081'),
+      );
+      final endpoints = [
+        {'host': '198.51.100.25', 'port': 1081, 'transport': 'tcp'},
+        {'host': '198.51.100.25.', 'port': 1082, 'transport': 'tcp'},
+        {'host': '198.51.100.25', 'port': 10811, 'transport': 'quic'},
+      ];
+      service.access['policy'] = {
+        'version': 1,
+        'upstream': {
+          'node_id': '198.51.100.25:1081',
+          'endpoints': endpoints,
+          'mode': 'auto',
+          'wire': 'auto',
+          'min_wire': 'legacy',
+          'legacy_baseline': [1],
+          'setup_budget_ms': 4000,
+        },
+      };
+      await showRules(tester, service);
+      await tester.tap(find.text('Access'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Configure'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      final saved = (service.edits.single['policy'] as Map)['upstream'] as Map;
+      expect(saved['endpoints'], endpoints);
+      expect(saved['legacy_baseline'], [1]);
+    },
+  );
+
   testWidgets('a successful entry check does not hide isolated forwarding', (
     tester,
   ) async {
