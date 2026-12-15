@@ -10,8 +10,10 @@ import '../models/node_model.dart';
 import '../models/upstream_endpoint.dart';
 import '../models/website_rule.dart';
 import '../providers/proxy_provider.dart';
+import '../services/build_capabilities.dart';
 import '../services/website_rules.dart';
 import '../widgets/node_badges.dart';
+import 'routing/access_panel.dart';
 import 'routing/agent_access.dart';
 import 'routing/common.dart';
 import 'routing/graph_panel.dart';
@@ -44,6 +46,7 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
       // The editor offers a node's QUIC port once the catalogue reported it.
       state.lookUpQuicSupport();
       state.websiteRules.load();
+      if (!BuildCapabilities.usesPacketTunnel) unawaited(state.access.read());
       _poll = Timer.periodic(const Duration(seconds: 2), (_) {
         if (!mounted ||
             _tab == 2 ||
@@ -55,6 +58,12 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                 AppLifecycleState.hidden ||
                 AppLifecycleState.detached) {
           return;
+        }
+        if (!BuildCapabilities.usesPacketTunnel &&
+            (state.isRunning || state.access.snapshot?.running == true) &&
+            (_tab == 3 ||
+                (_tab == 0 && state.websiteRules.graphs.isNotEmpty))) {
+          unawaited(state.access.read());
         }
         final store = state.websiteRules;
         if (store.supportsRouting &&
@@ -129,7 +138,7 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
       builder: (context, _) {
         final store = state.websiteRules;
         final query = _filter.text.trim().toLowerCase();
-        final shown = query.isEmpty
+        final shown = query.isEmpty || (_tab != 0 && store.supportsRouting)
             ? store.rules
             : [
                 for (final rule in store.rules)
@@ -166,7 +175,7 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                         ),
                       );
                       return DefaultTabController(
-                        length: 3,
+                        length: BuildCapabilities.usesPacketTunnel ? 3 : 4,
                         child: TabBar(
                           isScrollable: !compact,
                           tabAlignment: compact
@@ -175,7 +184,13 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                           labelPadding: EdgeInsets.symmetric(
                             horizontal: compact ? 6 : 16,
                           ),
-                          onTap: (index) => setState(() => _tab = index),
+                          onTap: (index) {
+                            setState(() => _tab = index);
+                            if (!BuildCapabilities.usesPacketTunnel &&
+                                (index == 3 || index == 0)) {
+                              unawaited(state.access.read());
+                            }
+                          },
                           tabs: [
                             tab(
                               Icons.account_tree_outlined,
@@ -186,6 +201,8 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                               strings.routeScheduler,
                             ),
                             tab(Icons.smart_toy_outlined, strings.routeAgent),
+                            if (!BuildCapabilities.usesPacketTunnel)
+                              tab(Icons.swap_calls, strings.accessTitle),
                           ],
                         ),
                       );
@@ -197,11 +214,27 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
               child: LayoutBuilder(
                 builder: (context, box) {
                   final side = math.max(16.0, (box.maxWidth - 880) / 2);
+                  final key = PageStorageKey('website-routes-$_tab');
+                  final inset = EdgeInsets.fromLTRB(side, 20, side, 0);
+                  if (canRoute && _tab == 3) {
+                    return CustomScrollView(
+                      key: key,
+                      slivers: [
+                        SliverPadding(
+                          padding: inset,
+                          sliver: ListenableBuilder(
+                            listenable: state.access,
+                            builder: (_, _) => AccessPanel(state: state),
+                          ),
+                        ),
+                      ],
+                    );
+                  }
                   return CustomScrollView(
-                    key: PageStorageKey('website-routes-$_tab'),
+                    key: key,
                     slivers: [
                       SliverPadding(
-                        padding: EdgeInsets.fromLTRB(side, 20, side, 0),
+                        padding: inset,
                         sliver: SliverToBoxAdapter(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -212,11 +245,14 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                                 ProbeScheduler(state: state)
                               else ...[
                                 if (canRoute) ...[
-                                  GraphPanel(
-                                    state: state,
-                                    selected: _selected,
-                                    onSelected: (id) =>
-                                        setState(() => _selected = id),
+                                  ListenableBuilder(
+                                    listenable: state.access,
+                                    builder: (_, _) => GraphPanel(
+                                      state: state,
+                                      selected: _selected,
+                                      onSelected: (id) =>
+                                          setState(() => _selected = id),
+                                    ),
                                   ),
                                   const SizedBox(height: 24),
                                 ],

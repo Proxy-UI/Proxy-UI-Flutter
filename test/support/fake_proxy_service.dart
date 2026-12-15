@@ -17,6 +17,18 @@ class FakeProxyService extends ProxyService {
   });
 
   @override
+  Future<Map<String, dynamic>> accessOperation(
+    String operation, [
+    Map<String, Object?> arguments = const {},
+  ]) async => const {
+    'Ok': {
+      'generation': 0,
+      'policy': {'version': 1},
+      'selections': [],
+    },
+  };
+
+  @override
   Future<Map<String, dynamic>> websiteRules(
     Map<String, Object?> change,
   ) async => const {

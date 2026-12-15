@@ -3,10 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
 
+import '../../models/adaptive_access.dart';
 import '../../models/route_graph.dart';
 import '../../models/route_traffic.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
+import 'access_panel.dart';
 import 'common.dart';
 import 'graph_actions.dart';
 import 'graph_editor.dart';
@@ -251,7 +253,13 @@ class _ChainState extends State<_Chain> {
     final scheme = Theme.of(context).colorScheme;
     final graph = widget.graph;
     final status = widget.state.websiteRules.status;
-    final next = status.next(graph);
+    final access = widget.state.access.snapshot;
+    final decision = access?.selection(graph.id);
+    final matches = decision?.matches(graph) == true;
+    final skips = access?.skipsIsolated(graph.id) == true;
+    final next = widget.state.websiteRules.graphsPaused
+        ? -1
+        : widget.state.access.next(graph, status);
     final traffic = widget.state.websiteRules.traffic.value;
     final flows = traffic.available ? traffic.find(graph.id) : null;
     return CustomPaint(
@@ -292,6 +300,16 @@ class _ChainState extends State<_Chain> {
                   rank: i,
                   chosen: i == next,
                   health: status.health(node),
+                  access: matches ? decision!.candidates[i] : null,
+                  skipsIsolated: skips,
+                  skip:
+                      decision != null &&
+                      access?.settings(graph.id) != null &&
+                      (!decision.bound ||
+                          !matches ||
+                          (skips &&
+                              decision.candidates[i].quality ==
+                                  ForwardingQuality.isolated)),
                   counts: flows?.at(node),
                 ),
               ),
@@ -379,6 +397,9 @@ class _Hop extends StatelessWidget {
     required this.rank,
     required this.chosen,
     required this.health,
+    required this.access,
+    required this.skip,
+    required this.skipsIsolated,
     required this.counts,
   });
   final ProxyState state;
@@ -386,13 +407,19 @@ class _Hop extends StatelessWidget {
   final int rank;
   final bool chosen;
   final RouteHealth? health;
+  final AccessPath? access;
+  final bool skip, skipsIsolated;
   final RouteCounts? counts;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final s = context.l10n;
-    final down = health?.state == Reachability.unreachable;
+    final down =
+        skip ||
+        health?.state == Reachability.unreachable ||
+        access?.identityFailure == true ||
+        access?.reachable == false;
     final latency = health?.latencyMs;
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -445,6 +472,27 @@ class _Hop extends StatelessWidget {
                 ),
               ),
             ],
+            if (access case final path?) ...[
+              const SizedBox(height: 8),
+              Text(
+                [
+                  path.identityFailure
+                      ? s.accessAuth
+                      : '${s.accessTraffic} · ${qualityLabel(s, path.quality, skipsIsolated)}',
+                  ?path.wire,
+                  if (path.failures > 0) '${s.accessTimeouts} ${path.failures}',
+                  if (path.retry case final wait?)
+                    s.routeSeconds((wait / 1000).ceil()),
+                ].join(' · '),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color:
+                      path.quality == ForwardingQuality.isolated ||
+                          path.identityFailure
+                      ? scheme.error
+                      : scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             Row(
               children: [
@@ -454,7 +502,9 @@ class _Hop extends StatelessWidget {
                     label:
                         health?.state == Reachability.reachable &&
                             health?.probing == false
-                        ? (chosen ? s.routeNext : s.routeStandby)
+                        ? down
+                              ? s.accessCheck
+                              : (chosen ? s.routeNext : s.routeStandby)
                         : null,
                   ),
                 ),
@@ -483,31 +533,49 @@ class _ExitSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final next = state.websiteRules.status.next(graph);
-    final message = next < 0
+    final view = state.access.snapshot;
+    final decision = view?.selection(graph.id);
+    final next = state.access.next(graph, state.websiteRules.status);
+    final message = state.websiteRules.graphsPaused
+        ? s.accessPaused
+        : next == null
+        ? s.accessStatusUnknown
+        : decision != null &&
+              view?.settings(graph.id) != null &&
+              (!decision.bound || !decision.matches(graph))
+        ? s.accessUnbound
+        : next < 0
         ? s.routeExhausted
-        : next == 0
-        ? s.routeReady(graph.chain.first.displayName)
+        : next == 0 || decision != null
+        ? s.routeReady(graph.chain[next].displayName)
         : s.routeSkippedCount(next, graph.chain[next].displayName);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         children: [
           Icon(
-            next < 0
+            next == null
+                ? Icons.help_outline
+                : next < 0
                 ? Icons.cloud_off
                 : next == 0
                 ? Icons.route_outlined
                 : Icons.hub_outlined,
             size: 18,
-            color: next == 0 ? scheme.primary : scheme.error,
+            color: next == null
+                ? scheme.onSurfaceVariant
+                : next == 0
+                ? scheme.primary
+                : scheme.error,
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: next < 0 ? scheme.error : scheme.onSurfaceVariant,
+                color: next != null && next < 0
+                    ? scheme.error
+                    : scheme.onSurfaceVariant,
               ),
             ),
           ),
