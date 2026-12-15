@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxy_ui/src/ffi/native_proxy_operations.dart';
+import 'package:proxy_ui/src/models/adaptive_access.dart';
+import 'package:proxy_ui/src/models/route_graph.dart';
 
 void main() {
   final path = Platform.environment['CIPHERRELAY_NATIVE_TEST_LIB'];
@@ -124,6 +126,46 @@ void main() {
               reason: 'A direct rule must never count as a graph selection.',
             );
           }
+          Future<Map<String, dynamic>> access(String op, [AccessMap? edit]) =>
+              operations.run(
+                op,
+                arguments: {'directory': cache.path, 'update': ?edit},
+              );
+          final snapshot = AccessSnapshot.fromJson(
+            (await access('access_status_v1'))['Ok'] as Map,
+          );
+          expect(snapshot.running, isTrue);
+          final graph = RouteGraph.fromJson(saved['graphs'].single as Map);
+          final policy = snapshot.edit(
+            graphId: graph.id,
+            settings: {
+              'id': graph.id,
+              'quality_failover': true,
+              'wire': 'auto',
+              'min_wire': 'v3',
+              'tiers': [
+                [0],
+              ],
+            },
+          );
+          final update = snapshot.update(policy, reviewed: graph);
+          final applied = AccessSnapshot.fromJson(
+            (await access('access_apply_v1', update))['Ok'] as Map,
+          );
+          final tcp = applied.selection(graph.id)!;
+          expect(tcp.matches(graph), isTrue);
+          expect(tcp.candidates.single.quality, ForwardingQuality.unknown);
+          expect(tcp.candidates.single.pin.toPin(), node);
+          expect(applied.selection(graph.id, 'dns')?.bound, isTrue);
+          expect(
+            (await access('access_apply_v1', update))['Err'],
+            'access_conflict',
+          );
+          final removed = applied.edit(graphId: graph.id, settings: null);
+          expect(
+            (await access('access_apply_v1', applied.update(removed)))['Err'],
+            isNull,
+          );
           final restored = await change('set_default', {'graph_id': null});
           expect(restored['default_graph'], isNull);
           expect(restored['status']['graphs'].single['active'], isFalse);

@@ -17,6 +17,27 @@ class _Rules extends FakeProxyService {
     : super(quicSupport: {'198.51.100.25:1081': const QuicSupport.at(10811)});
 
   final bool routing;
+  final edits = <Map<String, Object?>>[];
+  final access = <String, Object?>{
+    'generation': 7,
+    'policy': {'version': 1, 'graphs': []},
+    'selections': [],
+  };
+
+  @override
+  Future<Map<String, dynamic>> accessOperation(
+    String operation, [
+    Map<String, Object?> arguments = const {},
+  ]) async {
+    if (operation == 'access_apply_v1') {
+      final edit = arguments['update'] as Map<String, Object?>;
+      edits.add(edit);
+      access['policy'] = edit['policy'];
+      access['generation'] = (access['generation'] as int) + 1;
+    }
+    return {'Ok': access};
+  }
+
   final graphs = <String, Map>{};
   String? defaultId;
   bool enabled = true;
@@ -79,6 +100,7 @@ void main() {
     _Rules service, {
     Size size = const Size(1200, 900),
     Brightness brightness = Brightness.light,
+    Locale locale = const Locale('en'),
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -96,7 +118,7 @@ void main() {
       ChangeNotifierProvider.value(
         value: state,
         child: MaterialApp(
-          locale: const Locale('en'),
+          locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           theme: buildAppTheme(Colors.indigo, brightness),
@@ -106,6 +128,134 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'access keeps the current pin and only authorizes selected alternatives',
+    (tester) async {
+      final service = _Rules(routing: true);
+      final catalogue = sampleCatalogue();
+      SharedPreferences.setMockInitialValues(
+        samplePreferences(catalogue, current: '198.51.100.25:1081'),
+      );
+      await showRules(tester, service, size: const Size(390, 750));
+      await tester.tap(find.text('Access'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Configure'));
+      await tester.pumpAndSettle();
+      final alternative = find.widgetWithText(
+        CheckboxListTile,
+        'QUIC · 198.51.100.25:10811',
+      );
+      expect(tester.widget<CheckboxListTile>(alternative).value, isFalse);
+      await tester.ensureVisible(alternative);
+      await tester.tap(alternative);
+      await tester.pumpAndSettle();
+      final legacy = find
+          .widgetWithText(CheckboxListTile, 'TCP · 198.51.100.25:1081')
+          .last;
+      await tester.ensureVisible(legacy);
+      await tester.pumpAndSettle();
+      await tester.tap(legacy);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      final update = service.edits.single;
+      expect(update['expected_generation'], 7);
+      expect(update['expected_chains'], isEmpty);
+      expect(update.containsKey('reset_minimum'), isFalse);
+      expect((update['policy'] as Map)['upstream'], {
+        'node_id': '198.51.100.25:1081',
+        'mode': 'auto',
+        'wire': 'auto',
+        'min_wire': 'legacy',
+        'legacy_baseline': [0],
+        'endpoints': [
+          {'host': '198.51.100.25', 'port': 1081, 'transport': 'tcp'},
+          {'host': '198.51.100.25', 'port': 10811, 'transport': 'quic'},
+        ],
+        'allow_advertised_ports': false,
+        'dedicated_key': false,
+        'setup_budget_ms': 4000,
+      });
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('a successful entry check does not hide isolated forwarding', (
+    tester,
+  ) async {
+    final service = _Rules(routing: true);
+    const pins = [
+      {
+        'node_id': 'edge',
+        'host': '198.51.100.25',
+        'port': 10811,
+        'transport': 'quic',
+      },
+      {
+        'node_id': 'edge',
+        'host': '198.51.100.25',
+        'port': 1081,
+        'transport': 'tcp',
+      },
+    ];
+    service.graphs['fast'] = {
+      'id': 'fast',
+      'name': 'Fast',
+      'chain': pins,
+      'connect_timeout_ms': 3000,
+    };
+    service.defaultId = 'fast';
+    service.access.addAll({
+      'running': true,
+      'policy': {
+        'version': 1,
+        'graphs': [
+          {'id': 'fast', 'quality_failover': true},
+        ],
+      },
+      'selections': [
+        {
+          'graph_id': 'fast',
+          'bound': true,
+          'service': 'tcp',
+          'selected': 1,
+          'reason': 'alternative_isolated',
+          'candidates': [
+            for (final (i, pin) in pins.indexed)
+              {
+                'hop': pin,
+                'wire': 'v3',
+                'tier': i,
+                'reachable': true,
+                'failures': i == 0 ? 3 : 0,
+                'distinct_targets': i == 0 ? 2 : 0,
+                'quality': i == 0 ? 'isolated' : 'healthy',
+                if (i == 0) 'retry_in_ms': 17000,
+              },
+          ],
+        },
+      ],
+    });
+    await showRules(
+      tester,
+      service,
+      size: const Size(390, 812),
+      brightness: Brightness.dark,
+      locale: const Locale('zh'),
+    );
+    expect(find.textContaining('隔离'), findsWidgets);
+    await tester.tap(find.text('接入策略'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(ExpansionTile).last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('TCP · 198.51.100.25:1081'), findsOneWidget);
+    await tester.tap(find.byType(ExpansionTile).last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('隔离'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('a node rule pins the endpoint the editor shows', (tester) async {
     final service = _Rules();

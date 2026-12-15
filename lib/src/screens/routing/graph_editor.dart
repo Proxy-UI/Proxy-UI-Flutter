@@ -172,6 +172,11 @@ class _GraphEditorState extends State<GraphEditor> {
     final theme = Theme.of(context);
     final graph = widget.graph;
     final compact = MediaQuery.sizeOf(context).width < 520;
+    final view = widget.state.access.snapshot;
+    final expanded = view?.withVerifiedPaths(_chain);
+    final binding = graph == null || view?.settings(graph.id) == null
+        ? null
+        : view?.selection(graph.id);
     final pinned = graph != null && store.defaultId == graph.id;
     final referenced = graph != null && store.referenced(graph.id);
     final times = ({1000, 2000, 3000, 5000, 8000, 10000, _timeout}.toList()
@@ -223,6 +228,25 @@ class _GraphEditorState extends State<GraphEditor> {
                 ),
               ],
             ),
+            if (expanded != null && expanded.length > _chain.length)
+              OutlinedButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => setState(() {
+                        _chain
+                          ..clear()
+                          ..addAll(expanded);
+                      }),
+                icon: const Icon(Icons.playlist_add),
+                label: Text(s.accessAddPaths),
+              ),
+            if (binding != null && !binding.matchesPins(_chain))
+              Text(
+                s.accessReviewGraph,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
             if (_chain.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),

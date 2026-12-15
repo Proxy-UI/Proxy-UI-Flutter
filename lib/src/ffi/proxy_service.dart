@@ -468,6 +468,17 @@ class ProxyService {
     );
   }
 
+  Future<String> _accessDirectory() async =>
+      _rulesDirectory ??= (await getApplicationSupportDirectory()).path;
+
+  Future<Map<String, dynamic>> accessOperation(
+    String operation, [
+    Map<String, Object?> arguments = const {},
+  ]) async => NativeProxyOperations.shared.run(
+    operation,
+    arguments: {...arguments, 'directory': await _accessDirectory()},
+  );
+
   /// List, set or remove a website rule in the profile [start] also loads.
   /// Answers `{"Ok": {"rules": [...]}}` or `{"Err": kind}`.
   Future<Map<String, dynamic>> websiteRules(Map<String, Object?> change) async {
@@ -929,6 +940,7 @@ class ProxyService {
     final result = await NativeProxyOperations.shared.run(
       'nodes',
       arguments: {
+        'directory': await _accessDirectory(),
         'server_host': serverHost,
         'server_port': serverPort,
         'session_key': sessionKey,
@@ -965,6 +977,7 @@ class ProxyService {
     final result = await NativeProxyOperations.shared.run(
       'socks5_endpoint',
       arguments: {
+        'directory': await _accessDirectory(),
         'server_host': serverHost,
         'server_port': serverPort,
         'session_key': sessionKey,
@@ -986,6 +999,7 @@ class ProxyService {
     final result = await NativeProxyOperations.shared.run(
       'quic_endpoints',
       arguments: {
+        'directory': await _accessDirectory(),
         'nodes': [
           for (final node in nodes) {'host': node.host, 'port': node.port},
         ],
@@ -1011,6 +1025,7 @@ class ProxyService {
     final result = await NativeProxyOperations.shared.run(
       'groups',
       arguments: {
+        'directory': await _accessDirectory(),
         'server_host': serverHost,
         'server_port': serverPort,
         'session_key': sessionKey,

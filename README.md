@@ -92,6 +92,29 @@ profile's 1024-rule default. The app rejects a limit below the saved rule count.
 When setup fails, the next eligible node takes over. If all nodes fail the connection stops.
 Existing streams and application data are never replayed. Clear the default to restore the usual upstream and automatic routing policy.
 
+### Adaptive access
+
+On builds with native website routing, **Website rules → Access** shows entry
+reachability and forwarding quality separately. A working Ping can coexist
+with stalled downloads. The original graph order remains in force until you
+enable **Skip isolated paths** for that graph. You can group adjacent entries
+at the same priority to let the client compare them. After changing a chain,
+review its pins in **Access** before using its adaptive policy again.
+
+Choose **Automatic** for an ordinary upstream to allow verified alternatives
+on the same node. Select the permitted endpoints and mark only known legacy
+deployments as compatible with legacy. The client prefers v3 and remembers
+the minimum version by node, host and service. Reset a minimum only after
+checking the deployment. Enabling advertised ports applies to the same host.
+Only mark the key as dedicated if it belongs to that identity alone.
+
+The native library makes every connection decision. A change affects new
+streams only. Older libraries keep their original settings and display an
+upgrade hint when the access operations are unavailable. iOS and the Mac
+App Store edition use a separate packet tunnel and omit these controls.
+
+### Route activity and controls
+
 CipherRelay shows single-node connections and graphs in the same 3D
 galaxy. Move the pointer over empty space for a gentle change of perspective,
 drag to orbit, and pinch or scroll to zoom. Select a planet to focus on it.

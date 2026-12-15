@@ -29,6 +29,7 @@ import '../services/android_vpn_service.dart';
 import '../services/subscription_service.dart';
 import '../services/local_controller.dart';
 import '../services/website_rules.dart';
+import '../services/adaptive_access.dart';
 
 /// What applying a configuration or selecting a node does to a running proxy.
 enum SwitchImpact {
@@ -88,6 +89,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Website rules and the loopback API keep their own listeners, so their
   /// changes do not rebuild every screen that watches this state.
+  late final AdaptiveAccess access = AdaptiveAccess(_service);
   late final WebsiteRules websiteRules = WebsiteRules(_service);
   late final LocalController localController = LocalController(
     _service,
@@ -2045,6 +2047,7 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
     _connectionSubscription?.cancel();
     unawaited(_desktopLogService.dispose());
     localController.dispose();
+    access.dispose();
     websiteRules.dispose();
     _service.dispose();
     unawaited(_subscriptionService?.stop() ?? Future<void>.value());

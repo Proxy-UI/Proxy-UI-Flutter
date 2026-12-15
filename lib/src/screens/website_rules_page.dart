@@ -10,8 +10,10 @@ import '../models/node_model.dart';
 import '../models/upstream_endpoint.dart';
 import '../models/website_rule.dart';
 import '../providers/proxy_provider.dart';
+import '../services/build_capabilities.dart';
 import '../services/website_rules.dart';
 import '../widgets/node_badges.dart';
+import 'routing/access_panel.dart';
 import 'routing/agent_access.dart';
 import 'routing/common.dart';
 import 'routing/graph_panel.dart';
@@ -44,6 +46,7 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
       // The editor offers a node's QUIC port once the catalogue reported it.
       state.lookUpQuicSupport();
       state.websiteRules.load();
+      if (!BuildCapabilities.usesPacketTunnel) unawaited(state.access.read());
       _poll = Timer.periodic(const Duration(seconds: 2), (_) {
         if (!mounted ||
             _tab == 2 ||
@@ -55,6 +58,12 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                 AppLifecycleState.hidden ||
                 AppLifecycleState.detached) {
           return;
+        }
+        if (!BuildCapabilities.usesPacketTunnel &&
+            (state.isRunning || state.access.snapshot?.running == true) &&
+            (_tab == 3 ||
+                (_tab == 0 && state.websiteRules.graphs.isNotEmpty))) {
+          unawaited(state.access.read());
         }
         final store = state.websiteRules;
         if (store.supportsRouting &&
@@ -125,7 +134,7 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return ListenableBuilder(
-      listenable: Listenable.merge([state.websiteRules, _filter]),
+      listenable: Listenable.merge([state.websiteRules, state.access, _filter]),
       builder: (context, _) {
         final store = state.websiteRules;
         final query = _filter.text.trim().toLowerCase();
@@ -166,7 +175,7 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                         ),
                       );
                       return DefaultTabController(
-                        length: 3,
+                        length: BuildCapabilities.usesPacketTunnel ? 3 : 4,
                         child: TabBar(
                           isScrollable: !compact,
                           tabAlignment: compact
@@ -175,7 +184,13 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                           labelPadding: EdgeInsets.symmetric(
                             horizontal: compact ? 6 : 16,
                           ),
-                          onTap: (index) => setState(() => _tab = index),
+                          onTap: (index) {
+                            setState(() => _tab = index);
+                            if (!BuildCapabilities.usesPacketTunnel &&
+                                (index == 3 || index == 0)) {
+                              unawaited(state.access.read());
+                            }
+                          },
                           tabs: [
                             tab(
                               Icons.account_tree_outlined,
@@ -186,6 +201,8 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                               strings.routeScheduler,
                             ),
                             tab(Icons.smart_toy_outlined, strings.routeAgent),
+                            if (!BuildCapabilities.usesPacketTunnel)
+                              tab(Icons.swap_calls, strings.accessTitle),
                           ],
                         ),
                       );
@@ -206,7 +223,9 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (canRoute && _tab == 2)
+                              if (canRoute && _tab == 3)
+                                AccessPanel(state: state)
+                              else if (canRoute && _tab == 2)
                                 AgentAccess(state: state)
                               else if (canRoute && _tab == 1)
                                 ProbeScheduler(state: state)
