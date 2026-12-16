@@ -175,7 +175,6 @@ class _Path extends StatelessWidget {
             children: [
               if (chosen) RouteTag(s.routeNext, filled: true),
               Text(accessEndpoint(path.pin), style: theme.textTheme.titleSmall),
-              if (path.wire case final wire?) RouteTag(wire),
               if (blocked) RouteTag(s.routeSkipped),
               if (volume != null && volume.open > 0)
                 Text(
@@ -197,6 +196,19 @@ class _Path extends StatelessWidget {
                 : path.pin.endpoint.address,
           ),
           const SizedBox(height: 6),
+          // A relay can negotiate v3 for management while the exit still
+          // requires legacy sessions. Neither describes the entry carrier.
+          if (path.wire != null || path.controlWire != null) ...[
+            Text(
+              [
+                if (path.wire case final wire?) '${s.accessWire} $wire',
+                if (path.controlWire case final control?)
+                  '${s.accessControl} $control',
+              ].join(' · '),
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 4),
+          ],
           Text(
             [
               quality,

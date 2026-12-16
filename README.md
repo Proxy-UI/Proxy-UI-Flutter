@@ -140,6 +140,9 @@ For graphs with same-priority alternatives, the bottom bar shows the preferred
 carrier and port for the next connection. Tap that choice to locate its endpoint.
 Tap a priority group to inspect the selection reason, forwarding quality and
 connections on each path. Earlier connections may still use another path.
+The carrier describes the entry connection. A QUIC relay can use a legacy
+session for forwarded traffic and v3 for management. The path shows both
+protocols when the native library reports them.
 The client reads the local decision every two seconds while the view is active.
 Saved order means no measured alternative has displaced the configured choice.
 Graphs without groups retain their numbered flags and fallback order.

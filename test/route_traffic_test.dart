@@ -303,6 +303,13 @@ void main() {
       expect(
         find.descendant(
           of: details,
+          matching: find.text('Session protocol legacy · Management v3'),
+        ),
+        findsNWidgets(3),
+      );
+      expect(
+        find.descendant(
+          of: details,
           matching: find.text('Open connections · 2'),
         ),
         findsOneWidget,
