@@ -255,7 +255,14 @@ class _ChainState extends State<_Chain> {
     final status = widget.state.websiteRules.status;
     final access = widget.state.access.snapshot;
     final decision = access?.selection(graph.id);
-    final matches = decision?.matches(graph) == true;
+    // Graphs can render before the first access read or without a policy.
+    // Keep the nullable decision out of the AOT-compiled card loop.
+    final matches = decision != null && decision.matches(graph);
+    final paths = matches ? decision.candidates : const <AccessPath>[];
+    final skipChain =
+        decision != null &&
+        access?.settings(graph.id) != null &&
+        (!decision.bound || !matches);
     final skips = access?.skipsIsolated(graph.id) == true;
     final next = widget.state.websiteRules.graphsPaused
         ? -1
@@ -300,16 +307,9 @@ class _ChainState extends State<_Chain> {
                   rank: i,
                   chosen: i == next,
                   health: status.health(node),
-                  access: matches ? decision!.candidates[i] : null,
+                  access: paths.elementAtOrNull(i),
                   skipsIsolated: skips,
-                  skip:
-                      decision != null &&
-                      access?.settings(graph.id) != null &&
-                      (!decision.bound ||
-                          !matches ||
-                          (skips &&
-                              decision.candidates[i].quality ==
-                                  ForwardingQuality.isolated)),
+                  skipChain: skipChain,
                   counts: flows?.at(node),
                 ),
               ),
@@ -398,7 +398,7 @@ class _Hop extends StatelessWidget {
     required this.chosen,
     required this.health,
     required this.access,
-    required this.skip,
+    required this.skipChain,
     required this.skipsIsolated,
     required this.counts,
   });
@@ -408,7 +408,7 @@ class _Hop extends StatelessWidget {
   final bool chosen;
   final RouteHealth? health;
   final AccessPath? access;
-  final bool skip, skipsIsolated;
+  final bool skipChain, skipsIsolated;
   final RouteCounts? counts;
   @override
   Widget build(BuildContext context) {
@@ -416,7 +416,8 @@ class _Hop extends StatelessWidget {
     final scheme = theme.colorScheme;
     final s = context.l10n;
     final down =
-        skip ||
+        skipChain ||
+        (skipsIsolated && access?.quality == ForwardingQuality.isolated) ||
         health?.state == Reachability.unreachable ||
         access?.identityFailure == true ||
         access?.reachable == false;
