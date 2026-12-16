@@ -305,7 +305,10 @@ class _ControlPanel extends StatelessWidget {
     final traffic = state.websiteRules.traffic.value;
     final graph = traffic.primary;
     if (!traffic.paused && graph != null) {
-      final next = state.access.nextPin(graph.graph);
+      final next = state.access.nextPin(
+        graph.graph,
+        listenerRunning: traffic.running,
+      );
       final pin = state.access.snapshot?.grouped(graph.graph) != null
           ? next
           : traffic.leadingExit(within: graph)?.pin ?? next;
@@ -785,7 +788,12 @@ class _RouteRow extends StatelessWidget {
     final primary = traffic.primary;
     final pin =
         first?.pin ??
-        (primary == null ? null : state.access.nextPin(primary.graph));
+        (primary == null
+            ? null
+            : state.access.nextPin(
+                primary.graph,
+                listenerRunning: traffic.running,
+              ));
     final focus = first?.graph ?? primary;
     final automatic =
         focus != null && state.access.snapshot?.grouped(focus.graph) != null;

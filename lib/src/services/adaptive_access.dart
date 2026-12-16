@@ -52,14 +52,19 @@ class AdaptiveAccess extends ChangeNotifier {
 
   /// When traffic is idle an adaptive graph can still prefer a later pin.
   /// Never invent a winner from an expired or mismatched decision.
-  NodeTarget? nextPin(RouteGraph graph) {
+  NodeTarget? nextPin(RouteGraph graph, {required bool listenerRunning}) {
     if (isUnconfirmed(graph.id)) return null;
     final view = snapshot;
     if (view == null || view.settings(graph.id) == null) {
       return graph.chain.firstOrNull;
     }
     final selection = view.selection(graph.id);
-    if (!view.running || selection == null || !selection.matches(graph)) {
+    // Stopping the listener also stops polling. Its last observation may
+    // still report a running engine until the next start.
+    if (!listenerRunning ||
+        !view.running ||
+        selection == null ||
+        !selection.matches(graph)) {
       return null;
     }
     return selection.choice?.pin;

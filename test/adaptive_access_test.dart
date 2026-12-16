@@ -199,7 +199,7 @@ void main() {
         timeoutMs: 2000,
       );
       expect(access.next(original, const RouteStatus()), isNull);
-      expect(access.nextPin(original), isNull);
+      expect(access.nextPin(original, listenerRunning: true), isNull);
       await access.read();
       expect(access.next(original, const RouteStatus()), isNull);
       expect(await access.refreshNode('a'), AccessFailure.unsupported);
@@ -207,7 +207,8 @@ void main() {
       native.legacy = false;
       expect(await access.apply({}), isNull);
       expect(access.next(original, const RouteStatus()), 1);
-      expect(access.nextPin(original)?.key, tcp.key);
+      expect(access.nextPin(original, listenerRunning: true)?.key, tcp.key);
+      expect(access.nextPin(original, listenerRunning: false), isNull);
     },
   );
 }

@@ -360,6 +360,17 @@ void main() {
       await tick();
       expect(find.text('Next connection · TCP 1081'), findsOneWidget);
       expect(service.polls, pausedPolls);
+      expect(await state.websiteRules.setGraphsPaused(false), isNull);
+      await tick();
+      expect(await state.stop(), isTrue);
+      await tick();
+      expect(find.textContaining('Next connection ·'), findsNothing);
+      opened = null;
+      await tester.tap(find.byKey(const Key('connection-location')));
+      await tester.pumpAndSettle();
+      expect(opened, isNull);
+      expect(details, findsOneWidget);
+      expect(find.textContaining('Next connection ·'), findsNothing);
       await tester.pumpWidget(const SizedBox());
       final calls = service.decisions;
       await tick();
