@@ -321,10 +321,17 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      // A slow traffic sample must not keep the old preference on screen.
+      final pending = service.stalled = Completer();
+      await tester.pump(const Duration(seconds: 1));
       service.next = 0;
       await tick();
       expect(find.text('Next connection · TCP 1081'), findsOneWidget);
       expect(state.websiteRules.traffic.value, same(flows));
+      service.stalled = null;
+      pending.complete({
+        'Ok': {'graphs': service.rows},
+      });
       service.next = null;
       await tick();
       expect(find.textContaining('Next connection ·'), findsNothing);

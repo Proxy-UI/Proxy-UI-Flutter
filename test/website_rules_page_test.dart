@@ -314,6 +314,20 @@ void main() {
     expect(find.textContaining('隔离'), findsWidgets);
     expect(find.text('跳过'), findsOneWidget);
 
+    // Even identical pins cannot confirm a stale policy binding.
+    final decision = (service.access['selections'] as List).single as Map;
+    decision['bound'] = false;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已保存端点有变化'), findsOneWidget);
+    expect(find.textContaining('转发质量'), findsNothing);
+    expect(find.text('备用 1'), findsNothing);
+    expect(find.text('新连接首选 · TCP 1081'), findsNothing);
+    decision['bound'] = true;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('新连接首选 · TCP 1081'), findsOneWidget);
+
     await tester.tap(find.widgetWithText(ChoiceChip, 'Manual'));
     await tester.pumpAndSettle();
     expect(find.text('同级择优'), findsNothing);

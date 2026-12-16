@@ -110,10 +110,10 @@ class WebsiteRules extends ChangeNotifier {
   }
 
   Future<void> _sample(Timer source) async {
-    if (_sampling || _refreshing || _busy || _disposed) return;
-    // New-stream selection can change without a single new flow.
+    if (_disposed || source != _timer) return;
+    // A slow flow sample must not delay an independent access decision.
     if (source.tick > 0 && source.tick.isEven) unawaited(_readAccess?.call());
-    if (!_needsTraffic) return;
+    if (_sampling || _refreshing || _busy || !_needsTraffic) return;
     _sampling = true;
     final revision = _revision;
     Map<FlowKey, FlowSample>? next;

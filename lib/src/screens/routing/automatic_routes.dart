@@ -2,14 +2,26 @@ import 'package:flutter/material.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
 
 import '../../models/adaptive_access.dart';
+import '../../models/route_graph.dart';
 import '../../models/route_traffic.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
+import '../../services/adaptive_access.dart';
 import 'access_panel.dart';
 import 'common.dart';
 
 String accessEndpoint(NodeTarget pin) =>
     '${pin.endpoint.transport.label} ${pin.endpoint.port}';
+
+/// A missing decision for a known policy is not an ordered fallback chain.
+String? accessWarning(
+  AppLocalizations s,
+  AdaptiveAccess access,
+  RouteGraph graph,
+) {
+  if (access.isUnconfirmed(graph.id)) return s.accessStatusUnknown;
+  return access.needsReview(graph) ? s.accessUnbound : null;
+}
 
 /// Show exactly what the native engine predicts. Old connections remain
 /// attributed to their original pins even after a different path wins.

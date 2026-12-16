@@ -310,12 +310,12 @@ class _RouteDetailsState extends State<_RouteDetails> {
                       ListenableBuilder(
                         listenable: widget.state.access,
                         builder: (_, _) {
-                          if (widget.state.access.isUnconfirmed(graph.id)) {
-                            return Text(s.accessStatusUnknown);
-                          }
-                          if (widget.state.access.needsReview(graph)) {
-                            return Text(s.accessUnbound);
-                          }
+                          final warning = accessWarning(
+                            s,
+                            widget.state.access,
+                            graph,
+                          );
+                          if (warning != null) return Text(warning);
                           final snapshot = widget.state.access.snapshot;
                           final grouped = snapshot?.grouped(graph);
                           if (grouped != null) {

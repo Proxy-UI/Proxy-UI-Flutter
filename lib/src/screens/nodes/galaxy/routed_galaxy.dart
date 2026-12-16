@@ -368,13 +368,12 @@ class _ChainBar extends StatelessWidget {
     );
     final snapshot = state.access.snapshot;
     final grouped = snapshot?.grouped(graph.graph);
+    final warning = accessWarning(s, state.access, graph.graph);
     final pins = SingleChildScrollView(
       key: ValueKey(graph.graph.id),
       scrollDirection: Axis.horizontal,
-      child: state.access.isUnconfirmed(graph.graph.id)
-          ? Text(s.accessStatusUnknown)
-          : state.access.needsReview(graph.graph)
-          ? Text(s.accessUnbound)
+      child: warning != null
+          ? Text(warning)
           : grouped != null
           ? _automatic(context, grouped, snapshot?.running == true, details)
           : Row(
