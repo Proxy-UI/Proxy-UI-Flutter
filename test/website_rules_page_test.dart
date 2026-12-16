@@ -261,7 +261,13 @@ void main() {
       'policy': {
         'version': 1,
         'graphs': [
-          {'id': 'fast', 'quality_failover': true},
+          {
+            'id': 'fast',
+            'quality_failover': true,
+            'tiers': [
+              [0, 1],
+            ],
+          },
         ],
       },
       'selections': [
@@ -276,7 +282,7 @@ void main() {
               {
                 'hop': pin,
                 'wire': 'v3',
-                'tier': i,
+                'tier': 0,
                 'reachable': true,
                 'failures': i == 0 ? 3 : 0,
                 'distinct_targets': i == 0 ? 2 : 0,
@@ -301,11 +307,16 @@ void main() {
 
     ready.complete();
     await tester.pumpAndSettle();
+    expect(find.text('同级择优'), findsOneWidget);
+    expect(find.text('新连接首选 · TCP 1081'), findsOneWidget);
+    expect(find.text('备用 1'), findsNothing);
+    expect(find.text('另一条路径已隔离'), findsOneWidget);
     expect(find.textContaining('隔离'), findsWidgets);
     expect(find.text('跳过'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(ChoiceChip, 'Manual'));
     await tester.pumpAndSettle();
+    expect(find.text('同级择优'), findsNothing);
     expect(find.text('首选'), findsOneWidget);
     expect(find.text('备用 1'), findsNothing);
     expect(find.textContaining('转发质量'), findsNothing);

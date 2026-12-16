@@ -85,6 +85,20 @@ class AccessSelection {
   final int? selected;
   final List<AccessPath> candidates;
 
+  /// The engine assigns consecutive tiers in pin order. A shared host
+  /// does not imply that two paths belong to the same group.
+  late final List<List<AccessPath>> tiers = _tiers();
+
+  List<List<AccessPath>> _tiers() {
+    final result = <List<AccessPath>>[];
+    for (final path in candidates) {
+      if (path.tier == result.length) result.add([]);
+      if (result.isEmpty || path.tier != result.length - 1) return const [];
+      result.last.add(path);
+    }
+    return List.unmodifiable(result.map(List<AccessPath>.unmodifiable));
+  }
+
   bool matches(RouteGraph graph) =>
       graphId == graph.id && matchesPins(graph.chain);
 
@@ -144,6 +158,42 @@ class AccessSnapshot {
   AccessSelection? selection(String? graphId, [String service = 'tcp']) =>
       _byGraph[graphId]?[service];
 
+  /// A policy generation binds the complete ordered pins and their tiers.
+  /// Forwarding observations can still change the winner within that generation.
+  bool sameChoices(AccessSnapshot? previous) {
+    if (previous == null || previous.graphs.length != graphs.length) {
+      return false;
+    }
+    bool unchanged(String? id) {
+      final a = selection(id);
+      final b = previous.selection(id);
+      return a?.bound == b?.bound &&
+          a?.selected == b?.selected &&
+          a?.reason == b?.reason &&
+          a?.choice?.pin.key == b?.choice?.pin.key &&
+          a?.candidates.length == b?.candidates.length;
+    }
+
+    return unchanged(null) &&
+        graphs.every((graph) => unchanged(graph['id'] as String));
+  }
+
+  AccessSelection? ordinary(UpstreamEndpoint? anchor) {
+    final view = selection(null);
+    final first = view?.candidates.firstOrNull?.pin;
+    if (!running ||
+        !skipsIsolated(null) ||
+        view == null ||
+        !view.bound ||
+        first == null ||
+        anchor == null ||
+        first.nodeId != settings(null)?['node_id'] ||
+        !sameSocket(first.endpoint, anchor)) {
+      return null;
+    }
+    return view;
+  }
+
   late final List<AccessMap> graphs = List.unmodifiable([
     for (final g in policy['graphs'] as List? ?? const [])
       AccessMap.unmodifiable(g as Map),
@@ -158,6 +208,18 @@ class AccessSnapshot {
   bool skipsIsolated(String? id) {
     if (id == null) return settings(null)?['mode'] == 'auto';
     return settings(id)?['quality_failover'] == true;
+  }
+
+  AccessSelection? grouped(RouteGraph graph) {
+    final view = selection(graph.id);
+    if (!skipsIsolated(graph.id) ||
+        view == null ||
+        !view.bound ||
+        !view.matches(graph) ||
+        !view.tiers.any((tier) => tier.length > 1)) {
+      return null;
+    }
+    return view;
   }
 
   /// A stale or reordered graph is blocked until its precise pins are reviewed.

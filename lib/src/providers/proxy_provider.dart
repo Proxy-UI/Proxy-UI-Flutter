@@ -90,7 +90,10 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
   /// Website rules and the loopback API keep their own listeners, so their
   /// changes do not rebuild every screen that watches this state.
   late final AdaptiveAccess access = AdaptiveAccess(_service);
-  late final WebsiteRules websiteRules = WebsiteRules(_service);
+  late final WebsiteRules websiteRules = WebsiteRules(
+    _service,
+    readAccess: access.read,
+  );
   late final LocalController localController = LocalController(
     _service,
     this,

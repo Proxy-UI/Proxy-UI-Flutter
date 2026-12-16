@@ -136,8 +136,14 @@ Light density reflects successful selections in the last minute. A ring
 marks an open stream. Faint lines mark previously used exits and dotted
 lines show standby paths. Reduced motion keeps static paths and counts.
 
-The bottom bar shows the selected graph’s fallback order. Tap a numbered flag to
-focus its exact TCP or QUIC endpoint. Use **Set priority** in the graph editor
+For graphs with same-priority alternatives, the bottom bar shows the preferred
+carrier and port for the next connection. Tap that choice to locate its endpoint.
+Tap a priority group to inspect the selection reason, forwarding quality and
+connections on each path. Earlier connections may still use another path.
+The client reads the local decision every two seconds while the view is active.
+Saved order means no measured alternative has displaced the configured choice.
+Graphs without groups retain their numbered flags and fallback order.
+Tap a flag to locate its exact TCP or QUIC endpoint. Use **Set priority** in the graph editor
 to move a pin to any position. Tap the dashboard connection status to find the
 displayed upstream or default graph. The traffic row locates the leading exit
 across graphs, preferring open streams.

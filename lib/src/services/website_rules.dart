@@ -34,9 +34,10 @@ enum WebsiteRuleError {
 /// UI snapshot of the native profile shared with the local controller.
 /// Reading status or previewing a site never marks a graph active.
 class WebsiteRules extends ChangeNotifier {
-  WebsiteRules(this._service);
+  WebsiteRules(this._service, {this._readAccess});
 
   final ProxyService _service;
+  final Future<void> Function()? _readAccess;
   List<WebsiteRule> _rules = const [];
   int? _ruleLimit;
   List<RouteGraph> _graphs = const [];
@@ -87,24 +88,32 @@ class WebsiteRules extends ChangeNotifier {
     _syncTimer();
   }
 
-  void _syncTimer({bool sampled = false}) {
+  bool get _needsTraffic {
     final snapshot = _traffic.value;
+    return _canSample == true &&
+        snapshot.hasRoutes &&
+        (!snapshot.paused || !snapshot.available || snapshot.hasTraffic);
+  }
+
+  void _syncTimer({bool sampled = false}) {
     if (!_running ||
         _views == 0 ||
-        !snapshot.hasRoutes ||
-        (snapshot.paused && snapshot.available && !snapshot.hasTraffic) ||
-        _canSample != true) {
+        (!_needsTraffic && (!_supportsRouting || _readAccess == null))) {
       _timer?.cancel();
       _timer = null;
       return;
     }
     if (_timer != null) return;
     _timer = Timer.periodic(const Duration(seconds: 1), _sample);
+    unawaited(_readAccess?.call());
     if (!sampled) unawaited(_sample(_timer!));
   }
 
   Future<void> _sample(Timer source) async {
     if (_sampling || _refreshing || _busy || _disposed) return;
+    // New-stream selection can change without a single new flow.
+    if (source.tick > 0 && source.tick.isEven) unawaited(_readAccess?.call());
+    if (!_needsTraffic) return;
     _sampling = true;
     final revision = _revision;
     Map<FlowKey, FlowSample>? next;

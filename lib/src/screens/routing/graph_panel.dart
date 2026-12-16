@@ -9,6 +9,7 @@ import '../../models/route_traffic.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
 import 'access_panel.dart';
+import 'automatic_routes.dart';
 import 'common.dart';
 import 'graph_actions.dart';
 import 'graph_editor.dart';
@@ -38,6 +39,9 @@ class GraphPanel extends StatelessWidget {
     final defaultGraph = store.graph(store.defaultId);
     final graph =
         store.graph(selected) ?? defaultGraph ?? store.graphs.firstOrNull;
+    final access = state.access.snapshot;
+    final grouped = graph == null ? null : access?.grouped(graph);
+    final traffic = store.traffic.value;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -128,7 +132,9 @@ class GraphPanel extends StatelessWidget {
                           const SizedBox(width: 8),
                           Flexible(
                             child: Text(
-                              s.routeFallback,
+                              grouped == null
+                                  ? s.routeFallback
+                                  : s.accessHeading,
                               style: theme.textTheme.titleSmall?.copyWith(
                                 fontWeight: FontWeight.w600,
                               ),
@@ -155,13 +161,26 @@ class GraphPanel extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Text(
-                    s.routeFallbackHint(timeoutLabel(s, graph.timeoutMs)),
+                    grouped == null
+                        ? s.routeFallbackHint(timeoutLabel(s, graph.timeoutMs))
+                        : '${s.accessTiers} ${s.routeTimeout} · ${timeoutLabel(s, graph.timeoutMs)}',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ),
-                _Chain(key: ValueKey(graph.id), graph: graph, state: state),
+                if (grouped != null)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: AutomaticRoutes(
+                      state: state,
+                      decision: grouped,
+                      flows: traffic.available ? traffic.find(graph.id) : null,
+                      enabled: !store.graphsPaused && access?.running == true,
+                    ),
+                  )
+                else
+                  _Chain(key: ValueKey(graph.id), graph: graph, state: state),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Column(
@@ -171,7 +190,8 @@ class GraphPanel extends StatelessWidget {
                         color: theme.colorScheme.outlineVariant,
                         height: 14,
                       ),
-                      _ExitSummary(state: state, graph: graph),
+                      if (grouped == null)
+                        _ExitSummary(state: state, graph: graph),
                       Wrap(
                         spacing: 8,
                         alignment: WrapAlignment.end,

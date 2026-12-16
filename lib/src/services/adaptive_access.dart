@@ -4,6 +4,7 @@ import '../ffi/native_proxy_operations.dart';
 import '../ffi/proxy_service.dart';
 import '../models/adaptive_access.dart';
 import '../models/route_graph.dart';
+import '../models/website_rule.dart';
 
 enum AccessFailure {
   unsupported,
@@ -22,7 +23,7 @@ enum AccessFailure {
   };
 }
 
-/// Reads never extend native activity. The visible routing page owns polling.
+/// Reads never extend native activity. Only visible route views own polling.
 class AdaptiveAccess extends ChangeNotifier {
   AdaptiveAccess(this._service);
 
@@ -34,6 +35,35 @@ class AdaptiveAccess extends ChangeNotifier {
   bool _reading = false;
   int _revision = 0;
   Set<String> _unconfirmed = const {};
+  final _choices = ValueNotifier<int>(0);
+
+  /// Sample age, counters and probe timing belong in the full details view.
+  /// Only changes to a route's displayed choice should redraw the map bar.
+  Listenable get choices => _choices;
+
+  bool isUnconfirmed(String graphId) => _unconfirmed.contains(graphId);
+
+  bool needsReview(RouteGraph graph) {
+    final view = snapshot;
+    if (view?.settings(graph.id) == null) return false;
+    final selection = view?.selection(graph.id);
+    return selection == null || !selection.bound || !selection.matches(graph);
+  }
+
+  /// When traffic is idle an adaptive graph can still prefer a later pin.
+  /// Never invent a winner from an expired or mismatched decision.
+  NodeTarget? nextPin(RouteGraph graph) {
+    if (isUnconfirmed(graph.id)) return null;
+    final view = snapshot;
+    if (view == null || view.settings(graph.id) == null) {
+      return graph.chain.firstOrNull;
+    }
+    final selection = view.selection(graph.id);
+    if (!view.running || selection == null || !selection.matches(graph)) {
+      return null;
+    }
+    return selection.choice?.pin;
+  }
 
   /// A failed poll cannot turn a previously isolated primary into a healthy
   /// prediction just because the independent entry check still has a Pong.
@@ -43,15 +73,21 @@ class AdaptiveAccess extends ChangeNotifier {
   }
 
   void _publish(AccessSnapshot? next, AccessFailure? error) {
+    final previous = snapshot;
     if (next != null) {
       _unconfirmed = const {};
-    } else if (snapshot case final previous?) {
+    } else if (previous != null) {
       _unconfirmed = {
         for (final graph in previous.graphs) graph['id'] as String,
       };
     }
     snapshot = next;
     loadError = error;
+    if (previous?.generation != next?.generation ||
+        previous?.running != next?.running ||
+        (next != null && !next.sameChoices(previous))) {
+      _choices.value++;
+    }
   }
 
   Future<void> read() async {
@@ -112,6 +148,7 @@ class AdaptiveAccess extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _choices.dispose();
     super.dispose();
   }
 }

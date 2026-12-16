@@ -17,6 +17,7 @@ import '../widgets/node_badges.dart';
 import 'nodes/control_server_dialog.dart';
 import 'nodes/galaxy/routed_galaxy.dart';
 import 'nodes/galaxy/galaxy_model.dart';
+import 'routing/automatic_routes.dart';
 import 'routing/graph_actions.dart';
 import 'routing/pin_info.dart';
 import 'routing/route_details.dart';
@@ -304,9 +305,11 @@ class _ControlPanel extends StatelessWidget {
     final traffic = state.websiteRules.traffic.value;
     final graph = traffic.primary;
     if (!traffic.paused && graph != null) {
-      final pin =
-          traffic.leadingExit(within: graph)?.pin ?? graph.graph.chain.first;
-      final node = pinNode(state, pin);
+      final next = state.access.nextPin(graph.graph);
+      final pin = state.access.snapshot?.grouped(graph.graph) != null
+          ? next
+          : traffic.leadingExit(within: graph)?.pin ?? next;
+      final node = pin == null ? null : pinNode(state, pin);
       if (node == null) {
         showRouteDetails(context, state, graphId: graph.graph.id);
         return;
@@ -316,8 +319,16 @@ class _ControlPanel extends StatelessWidget {
       );
       return;
     }
-    final node = nodes.where((node) => node.current).firstOrNull;
     final endpoint = state.configuredEndpoint;
+    final choice = state.access.snapshot?.ordinary(endpoint)?.choice?.pin;
+    if (traffic.running && choice != null) {
+      final match = pinNode(state, choice);
+      if (match != null) {
+        onOpenNodes(GalaxyLocation(match.storageKey, pin: choice));
+        return;
+      }
+    }
+    final node = nodes.where((node) => node.current).firstOrNull;
     onOpenNodes(
       GalaxyLocation(
         node?.id ?? homeId,
@@ -334,18 +345,21 @@ class _ControlPanel extends StatelessWidget {
     final rows = [
       TrafficBuilder(
         store: state.websiteRules,
-        builder: (context, traffic) =>
-            !traffic.paused && (traffic.primary != null || traffic.hasTraffic)
-            ? _RouteRow(
-                state: state,
-                traffic: traffic,
-                onOpenNodes: onOpenNodes,
-              )
-            : _CurrentNodeRow(
-                state: state,
-                nodes: nodes,
-                onOpen: () => _openConnection(context),
-              ),
+        builder: (context, traffic) => ListenableBuilder(
+          listenable: state.access.choices,
+          builder: (_, _) =>
+              !traffic.paused && (traffic.primary != null || traffic.hasTraffic)
+              ? _RouteRow(
+                  state: state,
+                  traffic: traffic,
+                  onOpenNodes: onOpenNodes,
+                )
+              : _CurrentNodeRow(
+                  state: state,
+                  nodes: nodes,
+                  onOpen: () => _openConnection(context),
+                ),
+        ),
       ),
       const Divider(height: 1, indent: 20, endIndent: 20),
       _CaptureRow(state: state),
@@ -460,11 +474,14 @@ class _PowerSection extends StatelessWidget {
             ),
             const SizedBox(height: 2),
             ListenableBuilder(
-              listenable: state.websiteRules,
+              listenable: Listenable.merge([
+                state.websiteRules,
+                if (!horizontal) state.access.choices,
+              ]),
               builder: (context, _) {
                 final store = state.websiteRules;
                 final graph = store.graph(store.defaultId);
-                return Text(
+                final label = Text(
                   graph == null || store.graphsPaused
                       ? endpoint
                       : context.l10n.routeDefaultName(graph.name),
@@ -474,6 +491,30 @@ class _PowerSection extends StatelessWidget {
                     color: scheme.onSurfaceVariant,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
+                );
+                if (horizontal ||
+                    !running ||
+                    graph == null ||
+                    store.graphsPaused) {
+                  return label;
+                }
+                final view = state.access.snapshot;
+                final decision = view?.grouped(graph);
+                if (decision == null || view?.running != true) return label;
+                final pin = decision.choice?.pin;
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    label,
+                    Text(
+                      pin == null
+                          ? context.l10n.accessUnavailable
+                          : '${context.l10n.routeNext} · ${accessEndpoint(pin)}',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ],
                 );
               },
             ),
@@ -742,7 +783,12 @@ class _RouteRow extends StatelessWidget {
     final theme = Theme.of(context);
     final first = traffic.leadingExit();
     final primary = traffic.primary;
-    final pin = first?.pin ?? primary?.graph.chain.firstOrNull;
+    final pin =
+        first?.pin ??
+        (primary == null ? null : state.access.nextPin(primary.graph));
+    final focus = first?.graph ?? primary;
+    final automatic =
+        focus != null && state.access.snapshot?.grouped(focus.graph) != null;
     final node = pin == null ? null : pinNode(state, pin);
     final code = pin == null ? '' : pinCountry(state, node, pin);
     final place = pinPlace(context, code);
@@ -768,7 +814,9 @@ class _RouteRow extends StatelessWidget {
       leading: first == null
           ? Icon(Icons.account_tree_outlined, color: theme.colorScheme.primary)
           : CountryFlagBadge(code: code, size: 30),
-      title: first == null
+      title: automatic && pin != null
+          ? '${focus.graph.name} · ${first == null ? s.routeNext : place} · ${accessEndpoint(pin)}'
+          : first == null
           ? primary?.graph.name ?? s.routeLiveMap
           : destinations == 1
           ? '$place · ${first.graph.graph.name}'
@@ -799,8 +847,14 @@ class _CurrentNodeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final current = nodes.where((node) => node.current).firstOrNull;
-    // The map may be showing the other carrier; this row is the connection.
-    final carrier = state.currentCarrier ?? UpstreamTransport.tcp;
+    final automatic = state.isRunning
+        ? state.access.snapshot?.ordinary(state.configuredEndpoint)
+        : null;
+    final pin = automatic?.choice?.pin;
+    final carrier =
+        pin?.endpoint.transport ??
+        state.currentCarrier ??
+        UpstreamTransport.tcp;
     return _PanelRow(
       key: const Key('current-node'),
       onTap: onOpen,
@@ -808,8 +862,11 @@ class _CurrentNodeRow extends StatelessWidget {
       title: current == null
           ? context.l10n.currentNodeTitle
           : placeName(context, current.country),
-      // The status above and the chip beside already name the carrier.
-      detail: state.websiteRules.graphsPaused
+      detail: automatic != null
+          ? pin == null
+                ? context.l10n.accessUnavailable
+                : '${context.l10n.routeNext} · ${accessEndpoint(pin)}'
+          : state.websiteRules.graphsPaused
           ? context.l10n.routeSingleMode
           : current == null
           ? context.l10n.noCurrentNode
@@ -821,7 +878,7 @@ class _CurrentNodeRow extends StatelessWidget {
       trailing: [
         if (state.websiteRules.graphsPaused)
           ResumeGraphs(state.websiteRules, compact: true)
-        else if (current != null)
+        else if (current != null && (automatic == null || pin != null))
           HealthChip(
             health: state.healthOf(current.node, carrier),
             latencyMs: state.latencyOf(current.node, carrier),
