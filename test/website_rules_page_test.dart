@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -13,10 +15,11 @@ import 'support/fake_proxy_service.dart';
 
 /// Keeps rules in memory the way the native store answers.
 class _Rules extends FakeProxyService {
-  _Rules({this.routing = false})
+  _Rules({this.routing = false, this.accessReady})
     : super(quicSupport: {'198.51.100.25:1081': const QuicSupport.at(10811)});
 
   final bool routing;
+  final Future<void>? accessReady;
   final edits = <Map<String, Object?>>[];
   final access = <String, Object?>{
     'generation': 7,
@@ -29,6 +32,7 @@ class _Rules extends FakeProxyService {
     String operation, [
     Map<String, Object?> arguments = const {},
   ]) async {
+    if (accessReady case final ready?) await ready;
     if (operation == 'access_apply_v1') {
       final edit = arguments['update'] as Map<String, Object?>;
       edits.add(edit);
@@ -112,6 +116,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
       await state.lookUpQuicSupport();
+      if (service.graphs.isNotEmpty) await state.websiteRules.load();
     });
     addTearDown(state.dispose);
     await tester.pumpWidget(
@@ -219,10 +224,11 @@ void main() {
     },
   );
 
-  testWidgets('a successful entry check does not hide isolated forwarding', (
+  testWidgets('graphs show isolation only after matching access arrives', (
     tester,
   ) async {
-    final service = _Rules(routing: true);
+    final ready = Completer<void>();
+    final service = _Rules(routing: true, accessReady: ready.future);
     const pins = [
       {
         'node_id': 'edge',
@@ -244,6 +250,12 @@ void main() {
       'connect_timeout_ms': 3000,
     };
     service.defaultId = 'fast';
+    service.graphs['manual'] = {
+      'id': 'manual',
+      'name': 'Manual',
+      'chain': [pins.first],
+      'connect_timeout_ms': 3000,
+    };
     service.access.addAll({
       'running': true,
       'policy': {
@@ -282,7 +294,22 @@ void main() {
       brightness: Brightness.dark,
       locale: const Locale('zh'),
     );
+    expect(find.text('首选'), findsOneWidget);
+    expect(find.text('备用 1'), findsOneWidget);
+    expect(find.textContaining('转发质量'), findsNothing);
+    expect(find.text('跳过'), findsNothing);
+
+    ready.complete();
+    await tester.pumpAndSettle();
     expect(find.textContaining('隔离'), findsWidgets);
+    expect(find.text('跳过'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Manual'));
+    await tester.pumpAndSettle();
+    expect(find.text('首选'), findsOneWidget);
+    expect(find.text('备用 1'), findsNothing);
+    expect(find.textContaining('转发质量'), findsNothing);
+    expect(find.text('跳过'), findsNothing);
     await tester.tap(find.text('接入策略'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byType(ExpansionTile).last);

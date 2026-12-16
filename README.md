@@ -104,6 +104,9 @@ Editing a policy keeps legacy permission tied to the exact saved endpoint,
 including the port. If a status refresh fails, affected graphs show that
 forwarding status is unavailable until a fresh reading arrives.
 
+Route graphs open even while access status is loading. Cards show forwarding
+quality only when the reported endpoints match the graph in the same order.
+
 Choose **Automatic** for an ordinary upstream to allow verified alternatives
 on the same node. Select the permitted endpoints and mark only known legacy
 deployments as compatible with legacy. The client prefers v3 and remembers
