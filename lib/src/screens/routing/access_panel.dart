@@ -33,7 +33,7 @@ String _message(AppLocalizations s, AccessFailure error) => switch (error) {
   AccessFailure.storage => s.websiteStoreError,
 };
 
-String _decision(AppLocalizations s, String reason) => switch (reason) {
+String accessReason(AppLocalizations s, String reason) => switch (reason) {
   'higher_version' => s.accessHigher,
   'alternative_isolated' => s.accessAvoid,
   'alternative_degraded' => s.accessBetter,
@@ -303,7 +303,7 @@ class _Decision extends StatelessWidget {
         if (running && !paused)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text(_decision(s, selection.reason)),
+            child: Text(accessReason(s, selection.reason)),
           ),
         for (final path in selection.candidates)
           _PathRow(

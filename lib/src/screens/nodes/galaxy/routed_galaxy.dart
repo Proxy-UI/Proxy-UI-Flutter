@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
 
+import '../../../models/adaptive_access.dart';
 import '../../../models/route_traffic.dart';
 import '../../../models/website_rule.dart';
 import '../../../providers/proxy_provider.dart';
 import '../../../widgets/node_badges.dart';
+import '../../routing/access_panel.dart';
+import '../../routing/automatic_routes.dart';
 import '../../routing/graph_actions.dart';
 import '../../routing/pin_info.dart';
 import '../../routing/route_details.dart';
@@ -226,16 +229,19 @@ class _RoutedGalaxyState extends State<RoutedGalaxy> {
               bottom: widget.inset.bottom + 14,
               child: Align(
                 alignment: Alignment.bottomLeft,
-                child: _ChainBar(
-                  state: widget.state,
-                  traffic: traffic,
-                  graph: inspected,
-                  slot: _slots[inspected.graph.id] ?? 0,
-                  compact: widget.compact,
-                  selected: bodies[widget.selected]?.planet.node,
-                  remaining: map!.remaining,
-                  onGraph: widget.onGraph,
-                  onLocate: widget.onLocate,
+                child: ListenableBuilder(
+                  listenable: widget.state.access.choices,
+                  builder: (_, _) => _ChainBar(
+                    state: widget.state,
+                    traffic: traffic,
+                    graph: inspected,
+                    slot: _slots[inspected.graph.id] ?? 0,
+                    compact: widget.compact,
+                    selected: bodies[widget.selected]?.planet.node,
+                    remaining: map!.remaining,
+                    onGraph: widget.onGraph,
+                    onLocate: widget.onLocate,
+                  ),
                 ),
               ),
             ),
@@ -360,17 +366,24 @@ class _ChainBar extends StatelessWidget {
         );
       },
     );
+    final snapshot = state.access.snapshot;
+    final grouped = snapshot?.grouped(graph.graph);
+    final warning = accessWarning(s, state.access, graph.graph);
     final pins = SingleChildScrollView(
       key: ValueKey(graph.graph.id),
       scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final (rank, pin) in chain.indexed) ...[
-            if (rank != 0) const SizedBox(width: 8),
-            _pin(context, rank, pin, color, details),
-          ],
-        ],
-      ),
+      child: warning != null
+          ? Text(warning)
+          : grouped != null
+          ? _automatic(context, grouped, snapshot?.running == true, details)
+          : Row(
+              children: [
+                for (final (rank, pin) in chain.indexed) ...[
+                  if (rank != 0) const SizedBox(width: 8),
+                  _pin(context, rank, pin, color, details),
+                ],
+              ],
+            ),
     );
     return ConstrainedBox(
       constraints: BoxConstraints(
@@ -402,6 +415,80 @@ class _ChainBar extends StatelessWidget {
                 ),
         ),
       ),
+    );
+  }
+
+  Widget _automatic(
+    BuildContext context,
+    AccessSelection decision,
+    bool running,
+    VoidCallback details,
+  ) {
+    final s = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final choice = running && !traffic.paused && traffic.running
+        ? decision.choice
+        : null;
+    final pin = choice?.pin;
+    final node = pin == null ? null : pinNode(state, pin);
+    final label = traffic.paused
+        ? s.routePaused
+        : !running || !traffic.running
+        ? s.routeOffline
+        : pin == null
+        ? s.accessUnavailable
+        : '${s.routeNext} · ${accessEndpoint(pin)}';
+    return Row(
+      children: [
+        Tooltip(
+          message: pin == null
+              ? label
+              : '${pin.endpoint.label} · ${accessReason(s, decision.reason)}',
+          child: Material(
+            color: scheme.primaryContainer,
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: ValueKey('galaxy-next-${graph.graph.id}'),
+              onTap: node == null
+                  ? details
+                  : () => onLocate(
+                      GalaxyLocation(
+                        node.storageKey,
+                        graphId: graph.graph.id,
+                        pin: pin,
+                      ),
+                    ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.alt_route, size: 16),
+                    const SizedBox(width: 6),
+                    Text(label, style: Theme.of(context).textTheme.labelLarge),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        for (final (i, tier) in decision.tiers.indexed)
+          TextButton(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              foregroundColor: choice?.tier == i
+                  ? scheme.primary
+                  : scheme.onSurfaceVariant,
+            ),
+            onPressed: details,
+            child: Text(
+              '${s.routeTier(i + 1)} · ${s.routePathCount(tier.length)}',
+            ),
+          ),
+      ],
     );
   }
 

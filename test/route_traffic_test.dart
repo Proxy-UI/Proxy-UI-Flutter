@@ -122,6 +122,107 @@ class _Service extends FakeProxyService {
   }
 }
 
+class _Grouped extends _Service {
+  _Grouped()
+    : super(
+        quicSupport: {
+          '198.51.100.25:1081': const QuicSupport.at(10811),
+          '203.0.113.11:1081': const QuicSupport.at(10812),
+        },
+      ) {
+    day = [
+      _Service.hk,
+      {..._Service.hk, 'port': 10811, 'transport': 'quic'},
+      _Service.sg,
+    ];
+  }
+
+  int? next = 1;
+  bool failed = false;
+  int decisions = 0;
+
+  @override
+  List<Map<String, Object>> get rows => paused
+      ? [
+          for (final row in super.rows)
+            {...row, 'active': false, 'connections': 0, 'flows': []},
+        ]
+      : super.rows;
+
+  @override
+  Future<Map<String, dynamic>> accessOperation(
+    String operation, [
+    Map<String, Object?> arguments = const {},
+  ]) async {
+    expect(operation, 'access_status_v1');
+    decisions++;
+    if (failed) return {'Err': 'unavailable'};
+    return {
+      'Ok': {
+        'generation': 5,
+        'running': true,
+        'policy': {
+          'version': 1,
+          'upstream': {'node_id': '203.0.113.11:1081', 'mode': 'auto'},
+          'graphs': [
+            {
+              'id': 'day',
+              'quality_failover': true,
+              'tiers': [
+                [0, 1],
+                [2],
+              ],
+            },
+          ],
+        },
+        'selections': [
+          {
+            'bound': true,
+            'service': 'tcp',
+            'selected': next,
+            'reason': 'saved_order',
+            'candidates': [
+              for (final (transport, port) in [('tcp', 1081), ('quic', 10812)])
+                {
+                  'hop': {
+                    'node_id': '203.0.113.11:1081',
+                    'host': '203.0.113.11',
+                    'port': port,
+                    'transport': transport,
+                  },
+                  'tier': 0,
+                  'failures': 0,
+                  'distinct_targets': 0,
+                },
+            ],
+          },
+          {
+            'graph_id': 'day',
+            'bound': true,
+            'service': 'tcp',
+            'selected': next,
+            'reason': next == 1 ? 'faster_response' : 'saved_order',
+            'candidates': [
+              for (final (i, pin) in day.indexed)
+                {
+                  'hop': pin,
+                  'wire': 'legacy',
+                  'control_wire': 'v3',
+                  'tier': i == 2 ? 1 : 0,
+                  'reachable': true,
+                  'quality': 'healthy',
+                  'checked_ago_ms': decisions * 2000,
+                  'failures': 0,
+                  'distinct_targets': 0,
+                },
+            ],
+          },
+        ],
+      },
+    };
+  }
+}
+
 Future<ProxyState> _show(
   WidgetTester tester,
   _Service service,
@@ -169,6 +270,114 @@ Future<ProxyState> _show(
 }
 
 void main() {
+  testWidgets(
+    'a live choice can change without traffic or moving a previous connection',
+    (tester) async {
+      final service = _Grouped();
+      UpstreamTransport? opened;
+      final state = await _show(
+        tester,
+        service,
+        DashboardPage(
+          onOpenNodes: (location) => opened = location?.pin?.endpoint.transport,
+        ),
+        const Size(1320, 860),
+      );
+      final flows = state.websiteRules.traffic.value;
+      final bar = find.byKey(const Key('galaxy-next-day'));
+      expect(bar, findsOneWidget);
+      expect(find.text('Next connection · QUIC 10811'), findsOneWidget);
+      expect(find.text('Next connection · QUIC 10812'), findsNothing);
+      expect(find.text('Priority 1 · 2 paths'), findsOneWidget);
+      expect(find.text('Priority 2 · 1 path'), findsOneWidget);
+      expect(find.byKey(const Key('galaxy-pin-day-0')), findsNothing);
+      await tester.tap(bar);
+      await tester.pumpAndSettle();
+      expect(opened, UpstreamTransport.quic);
+      await tester.tap(find.byKey(const Key('current-route')));
+      await tester.pumpAndSettle();
+      expect(opened, UpstreamTransport.tcp);
+      await tester.tap(find.byKey(const Key('galaxy-graph-details')));
+      await tester.pumpAndSettle();
+      final details = find.byKey(const Key('route-details'));
+      expect(
+        find.descendant(
+          of: details,
+          matching: find.text('Session protocol legacy · Management v3'),
+        ),
+        findsNWidgets(3),
+      );
+      expect(
+        find.descendant(
+          of: details,
+          matching: find.text('Open connections · 2'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: details,
+          matching: find.text('Next connection · QUIC 10811'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      Future<void> tick() async {
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+      }
+
+      // A slow traffic sample must not keep the old preference on screen.
+      final pending = service.stalled = Completer();
+      await tester.pump(const Duration(seconds: 1));
+      service.next = 0;
+      await tick();
+      expect(find.text('Next connection · TCP 1081'), findsOneWidget);
+      expect(state.websiteRules.traffic.value, same(flows));
+      service.stalled = null;
+      pending.complete({
+        'Ok': {'graphs': service.rows},
+      });
+      service.next = null;
+      await tick();
+      expect(find.textContaining('Next connection ·'), findsNothing);
+      service.failed = true;
+      await tick();
+      expect(bar, findsNothing);
+      expect(find.byKey(const Key('galaxy-pin-day-0')), findsNothing);
+      service.failed = false;
+      service.next = 1;
+      await tick();
+      expect(find.text('Next connection · QUIC 10811'), findsOneWidget);
+      expect(service.lastEdit, isNull);
+      expect(await state.websiteRules.setGraphsPaused(true), isNull);
+      await tick();
+      expect(find.text('Next connection · QUIC 10811'), findsNothing);
+      expect(find.text('Next connection · QUIC 10812'), findsOneWidget);
+      final pausedPolls = service.polls;
+      service.next = 0;
+      await tick();
+      expect(find.text('Next connection · TCP 1081'), findsOneWidget);
+      expect(service.polls, pausedPolls);
+      expect(await state.websiteRules.setGraphsPaused(false), isNull);
+      await tick();
+      expect(await state.stop(), isTrue);
+      await tick();
+      expect(find.textContaining('Next connection ·'), findsNothing);
+      opened = null;
+      await tester.tap(find.byKey(const Key('connection-location')));
+      await tester.pumpAndSettle();
+      expect(opened, isNull);
+      expect(details, findsOneWidget);
+      expect(find.textContaining('Next connection ·'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      final calls = service.decisions;
+      await tick();
+      expect(service.decisions, calls);
+    },
+  );
+
   testWidgets(
     'the dashboard shares one sampler and redraws only changed flows',
     (tester) async {

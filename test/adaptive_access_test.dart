@@ -96,6 +96,8 @@ void main() {
   test('only verified alternatives of the same exact pin may be inserted', () {
     final snapshot = AccessSnapshot.fromJson(state(1));
     final expanded = snapshot.withVerifiedPaths([tcp]);
+    expect(snapshot.ordinary(tcp.endpoint)?.choice?.pin.key, tcp.key);
+    expect(snapshot.ordinary(quic.endpoint), isNull);
     expect(expanded.map((pin) => pin.key), [tcp.key, quic.key]);
     expect(snapshot.withVerifiedPaths(expanded).length, 2);
     const alternateId = NodeTarget(
@@ -140,6 +142,8 @@ void main() {
       );
       expect(snapshot.next(original, const RouteStatus()), 1);
       expect(snapshot.next(reordered, const RouteStatus()), -1);
+      expect(snapshot.grouped(original)?.tiers.single.length, 2);
+      expect(snapshot.grouped(reordered), isNull);
       final edited = snapshot.edit(
         graphId: 'g',
         settings: {
@@ -195,6 +199,7 @@ void main() {
         timeoutMs: 2000,
       );
       expect(access.next(original, const RouteStatus()), isNull);
+      expect(access.nextPin(original, listenerRunning: true), isNull);
       await access.read();
       expect(access.next(original, const RouteStatus()), isNull);
       expect(await access.refreshNode('a'), AccessFailure.unsupported);
@@ -202,6 +207,8 @@ void main() {
       native.legacy = false;
       expect(await access.apply({}), isNull);
       expect(access.next(original, const RouteStatus()), 1);
+      expect(access.nextPin(original, listenerRunning: true)?.key, tcp.key);
+      expect(access.nextPin(original, listenerRunning: false), isNull);
     },
   );
 }

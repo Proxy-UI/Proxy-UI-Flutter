@@ -9,6 +9,7 @@ import '../../models/route_traffic.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
 import 'access_panel.dart';
+import 'automatic_routes.dart';
 import 'common.dart';
 import 'graph_actions.dart';
 import 'graph_editor.dart';
@@ -38,6 +39,13 @@ class GraphPanel extends StatelessWidget {
     final defaultGraph = store.graph(store.defaultId);
     final graph =
         store.graph(selected) ?? defaultGraph ?? store.graphs.firstOrNull;
+    final access = state.access.snapshot;
+    final grouped = graph == null ? null : access?.grouped(graph);
+    final warning = graph == null
+        ? null
+        : accessWarning(s, state.access, graph);
+    final ordered = grouped == null && warning == null;
+    final traffic = store.traffic.value;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -128,7 +136,7 @@ class GraphPanel extends StatelessWidget {
                           const SizedBox(width: 8),
                           Flexible(
                             child: Text(
-                              s.routeFallback,
+                              ordered ? s.routeFallback : s.accessHeading,
                               style: theme.textTheme.titleSmall?.copyWith(
                                 fontWeight: FontWeight.w600,
                               ),
@@ -155,13 +163,31 @@ class GraphPanel extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Text(
-                    s.routeFallbackHint(timeoutLabel(s, graph.timeoutMs)),
+                    warning ??
+                        (ordered
+                            ? s.routeFallbackHint(
+                                timeoutLabel(s, graph.timeoutMs),
+                              )
+                            : '${s.accessTiers} ${s.routeTimeout} · ${timeoutLabel(s, graph.timeoutMs)}'),
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                      color: warning == null
+                          ? theme.colorScheme.onSurfaceVariant
+                          : theme.colorScheme.error,
                     ),
                   ),
                 ),
-                _Chain(key: ValueKey(graph.id), graph: graph, state: state),
+                if (grouped != null)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: AutomaticRoutes(
+                      state: state,
+                      decision: grouped,
+                      flows: traffic.available ? traffic.find(graph.id) : null,
+                      enabled: !store.graphsPaused && access?.running == true,
+                    ),
+                  )
+                else if (ordered)
+                  _Chain(key: ValueKey(graph.id), graph: graph, state: state),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Column(
@@ -171,7 +197,7 @@ class GraphPanel extends StatelessWidget {
                         color: theme.colorScheme.outlineVariant,
                         height: 14,
                       ),
-                      _ExitSummary(state: state, graph: graph),
+                      if (ordered) _ExitSummary(state: state, graph: graph),
                       Wrap(
                         spacing: 8,
                         alignment: WrapAlignment.end,
@@ -257,12 +283,9 @@ class _ChainState extends State<_Chain> {
     final decision = access?.selection(graph.id);
     // Graphs can render before the first access read or without a policy.
     // Keep the nullable decision out of the AOT-compiled card loop.
-    final matches = decision != null && decision.matches(graph);
+    final matches =
+        decision != null && decision.bound && decision.matches(graph);
     final paths = matches ? decision.candidates : const <AccessPath>[];
-    final skipChain =
-        decision != null &&
-        access?.settings(graph.id) != null &&
-        (!decision.bound || !matches);
     final skips = access?.skipsIsolated(graph.id) == true;
     final next = widget.state.websiteRules.graphsPaused
         ? -1
@@ -309,7 +332,6 @@ class _ChainState extends State<_Chain> {
                   health: status.health(node),
                   access: paths.elementAtOrNull(i),
                   skipsIsolated: skips,
-                  skipChain: skipChain,
                   counts: flows?.at(node),
                 ),
               ),
@@ -398,7 +420,6 @@ class _Hop extends StatelessWidget {
     required this.chosen,
     required this.health,
     required this.access,
-    required this.skipChain,
     required this.skipsIsolated,
     required this.counts,
   });
@@ -408,7 +429,7 @@ class _Hop extends StatelessWidget {
   final bool chosen;
   final RouteHealth? health;
   final AccessPath? access;
-  final bool skipChain, skipsIsolated;
+  final bool skipsIsolated;
   final RouteCounts? counts;
   @override
   Widget build(BuildContext context) {
@@ -416,7 +437,6 @@ class _Hop extends StatelessWidget {
     final scheme = theme.colorScheme;
     final s = context.l10n;
     final down =
-        skipChain ||
         (skipsIsolated && access?.quality == ForwardingQuality.isolated) ||
         health?.state == Reachability.unreachable ||
         access?.identityFailure == true ||
@@ -534,17 +554,12 @@ class _ExitSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final view = state.access.snapshot;
-    final decision = view?.selection(graph.id);
+    final decision = state.access.snapshot?.selection(graph.id);
     final next = state.access.next(graph, state.websiteRules.status);
     final message = state.websiteRules.graphsPaused
         ? s.accessPaused
         : next == null
         ? s.accessStatusUnknown
-        : decision != null &&
-              view?.settings(graph.id) != null &&
-              (!decision.bound || !decision.matches(graph))
-        ? s.accessUnbound
         : next < 0
         ? s.routeExhausted
         : next == 0 || decision != null

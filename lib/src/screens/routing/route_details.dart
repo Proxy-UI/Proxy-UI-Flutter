@@ -6,6 +6,7 @@ import '../../models/route_traffic.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
 import '../../widgets/node_badges.dart';
+import 'automatic_routes.dart';
 import 'common.dart';
 import 'graph_actions.dart';
 import 'graph_editor.dart';
@@ -306,23 +307,58 @@ class _RouteDetailsState extends State<_RouteDetails> {
                           ],
                         ),
                       const SizedBox(height: 16),
-                      Text(s.routeFallback, style: theme.textTheme.titleSmall),
-                      const SizedBox(height: 4),
-                      Text(
-                        s.routeFallbackHint(timeoutLabel(s, graph.timeoutMs)),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
+                      ListenableBuilder(
+                        listenable: widget.state.access,
+                        builder: (_, _) {
+                          final warning = accessWarning(
+                            s,
+                            widget.state.access,
+                            graph,
+                          );
+                          if (warning != null) return Text(warning);
+                          final snapshot = widget.state.access.snapshot;
+                          final grouped = snapshot?.grouped(graph);
+                          if (grouped != null) {
+                            return AutomaticRoutes(
+                              state: widget.state,
+                              compact: true,
+                              decision: grouped,
+                              flows: traffic.available ? selected : null,
+                              enabled:
+                                  !traffic.paused &&
+                                  traffic.running &&
+                                  snapshot?.running == true,
+                            );
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                s.routeFallback,
+                                style: theme.textTheme.titleSmall,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                s.routeFallbackHint(
+                                  timeoutLabel(s, graph.timeoutMs),
+                                ),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              for (final (rank, pin) in graph.chain.indexed)
+                                _PinRow(
+                                  state: widget.state,
+                                  traffic: traffic,
+                                  rank: rank,
+                                  pin: pin,
+                                  counts: selected.at(pin),
+                                ),
+                            ],
+                          );
+                        },
                       ),
-                      const SizedBox(height: 8),
-                      for (final (rank, pin) in graph.chain.indexed)
-                        _PinRow(
-                          state: widget.state,
-                          traffic: traffic,
-                          rank: rank,
-                          pin: pin,
-                          counts: selected.at(pin),
-                        ),
                       const SizedBox(height: 12),
                       Text(s.routeStatsHint, style: theme.textTheme.bodySmall),
                     ],
