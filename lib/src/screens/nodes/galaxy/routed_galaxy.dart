@@ -6,7 +6,7 @@ import '../../../models/route_traffic.dart';
 import '../../../models/website_rule.dart';
 import '../../../providers/proxy_provider.dart';
 import '../../../widgets/node_badges.dart';
-import '../../routing/access_panel.dart';
+import '../../routing/route_status.dart';
 import '../../routing/automatic_routes.dart';
 import '../../routing/graph_actions.dart';
 import '../../routing/pin_info.dart';

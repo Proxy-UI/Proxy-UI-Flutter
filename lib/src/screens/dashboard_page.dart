@@ -309,7 +309,7 @@ class _ControlPanel extends StatelessWidget {
         graph.graph,
         listenerRunning: traffic.running,
       );
-      final pin = state.access.snapshot?.grouped(graph.graph) != null
+      final pin = state.access.snapshot?.decision(graph.graph) != null
           ? next
           : traffic.leadingExit(within: graph)?.pin ?? next;
       final node = pin == null ? null : pinNode(state, pin);
@@ -323,7 +323,8 @@ class _ControlPanel extends StatelessWidget {
       return;
     }
     final endpoint = state.configuredEndpoint;
-    final choice = state.access.snapshot?.ordinary(endpoint)?.choice?.pin;
+    final ordinary = state.access.snapshot?.ordinary(endpoint);
+    final choice = (ordinary?.busiest ?? ordinary?.choice)?.pin;
     if (traffic.running && choice != null) {
       final match = pinNode(state, choice);
       if (match != null) {
@@ -502,7 +503,7 @@ class _PowerSection extends StatelessWidget {
                   return label;
                 }
                 final view = state.access.snapshot;
-                final decision = view?.grouped(graph);
+                final decision = view?.decision(graph);
                 if (decision == null || view?.running != true) return label;
                 final pin = decision.choice?.pin;
                 return Column(
@@ -796,7 +797,10 @@ class _RouteRow extends StatelessWidget {
               ));
     final focus = first?.graph ?? primary;
     final automatic =
-        focus != null && state.access.snapshot?.grouped(focus.graph) != null;
+        focus != null && state.access.snapshot?.decision(focus.graph) != null;
+    final wires = first != null && first.counts.open > 0
+        ? first.graph.activeWires(first.pin)
+        : '';
     final node = pin == null ? null : pinNode(state, pin);
     final code = pin == null ? '' : pinCountry(state, node, pin);
     final place = pinPlace(context, code);
@@ -829,7 +833,10 @@ class _RouteRow extends StatelessWidget {
           : destinations == 1
           ? '$place · ${first.graph.graph.name}'
           : s.routeMoreNodes(place, destinations),
-      detail: trafficLabel(s, traffic, traffic.total),
+      detail: [
+        if (wires.isNotEmpty) '${s.routeInUseNow} · $wires',
+        trafficLabel(s, traffic, traffic.total),
+      ].join(' · '),
       trailing: [
         Icon(
           Icons.my_location_outlined,
@@ -859,7 +866,13 @@ class _CurrentNodeRow extends StatelessWidget {
         ? state.access.snapshot?.ordinary(state.configuredEndpoint)
         : null;
     final pin = automatic?.choice?.pin;
+    final live = automatic?.busiest;
+    final endpoint = live?.pin.endpoint ?? state.configuredEndpoint;
+    final wires = state.isRunning
+        ? state.access.snapshot?.openWires(endpoint, live) ?? ''
+        : '';
     final carrier =
+        live?.pin.endpoint.transport ??
         pin?.endpoint.transport ??
         state.currentCarrier ??
         UpstreamTransport.tcp;
@@ -867,7 +880,9 @@ class _CurrentNodeRow extends StatelessWidget {
       key: const Key('current-node'),
       onTap: onOpen,
       leading: CountryFlagBadge(code: current?.country ?? '', size: 30),
-      title: current == null
+      title: endpoint != null && wires.isNotEmpty
+          ? '${endpoint.transport.label} ${endpoint.port} · $wires'
+          : current == null
           ? context.l10n.currentNodeTitle
           : placeName(context, current.country),
       detail: automatic != null
@@ -886,7 +901,9 @@ class _CurrentNodeRow extends StatelessWidget {
       trailing: [
         if (state.websiteRules.graphsPaused)
           ResumeGraphs(state.websiteRules, compact: true)
-        else if (current != null && (automatic == null || pin != null))
+        else if (wires.isEmpty &&
+            current != null &&
+            (automatic == null || pin != null))
           HealthChip(
             health: state.healthOf(current.node, carrier),
             latencyMs: state.latencyOf(current.node, carrier),

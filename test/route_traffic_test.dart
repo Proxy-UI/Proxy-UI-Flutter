@@ -58,7 +58,13 @@ class _Service extends FakeProxyService {
               'active_connections': 0,
               'recent_selection': true,
             },
-          {...sg, 'routes_60s': 2, 'active_connections': 2},
+          {
+            ...sg,
+            'routes_60s': 2,
+            'active_connections': 2,
+            'active_v3': 1,
+            'active_legacy': 1,
+          },
         ],
     },
     {
@@ -119,6 +125,52 @@ class _Service extends FakeProxyService {
     }
     reads++;
     return {'Ok': snapshot};
+  }
+}
+
+class _Manual extends _Service {
+  _Manual()
+    : super(quicSupport: {'203.0.113.11:1081': const QuicSupport.at(10812)}) {
+    paused = true;
+  }
+  int generation = 5;
+  Map upstream = {
+    'node_id': '203.0.113.11:1081',
+    'mode': 'auto',
+    'wire': 'auto',
+    'min_wire': 'legacy',
+    'legacy_baseline': [0],
+    'endpoints': [
+      {'host': '203.0.113.11', 'port': 1081, 'transport': 'tcp'},
+      {'host': '203.0.113.11', 'port': 10812, 'transport': 'quic'},
+    ],
+  };
+
+  @override
+  Map<String, dynamic> get snapshot => {
+    ...super.snapshot,
+    'graph_editor_version': 2,
+  };
+
+  @override
+  Future<Map<String, dynamic>> accessOperation(
+    String operation, [
+    Map<String, Object?> arguments = const {},
+  ]) async {
+    if (operation == 'access_apply_v1') {
+      final update = arguments['update'] as Map;
+      expect(update['expected_generation'], generation);
+      generation++;
+      upstream = (update['policy'] as Map)['upstream'] as Map;
+    }
+    return {
+      'Ok': {
+        'generation': generation,
+        'running': true,
+        'policy': {'version': 1, 'upstream': upstream},
+        'selections': [],
+      },
+    };
   }
 }
 
@@ -184,6 +236,7 @@ class _Grouped extends _Service {
             'candidates': [
               for (final (transport, port) in [('tcp', 1081), ('quic', 10812)])
                 {
+                  if (transport == 'tcp') 'active': {'v3': 2, 'legacy': 0},
                   'hop': {
                     'node_id': '203.0.113.11:1081',
                     'host': '203.0.113.11',
@@ -271,6 +324,41 @@ Future<ProxyState> _show(
 
 void main() {
   testWidgets(
+    'single node choices pin either carrier and keep the saved automatic profile',
+    (tester) async {
+      final service = _Manual();
+      final id = sampleCatalogue().nodes[1].storageKey;
+      final saved = service.upstream;
+      final state = await _show(
+        tester,
+        service,
+        NodesPage(initialSelection: id),
+        const Size(1280, 900),
+      );
+      await state.lookUpQuicSupport();
+      await tester.pumpAndSettle();
+      Future<void> connect(Finder choice) async {
+        await tester.tap(choice);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('node-connect')));
+        await tester.pumpAndSettle();
+      }
+
+      await connect(find.byKey(const Key('carrier-tcp')));
+      expect(service.upstream, {...saved, 'pinned_endpoint': 0});
+      await connect(find.byKey(const Key('carrier-quic')));
+      expect(service.upstream, {...saved, 'pinned_endpoint': 1});
+      expect(state.configuredEndpoint?.port, 10812);
+      await connect(find.widgetWithText(ChoiceChip, 'Automatic'));
+      expect(service.upstream, saved);
+      expect(state.configuredEndpoint?.port, 1081);
+      expect(state.websiteRules.graphsPaused, isTrue);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
     'a live choice can change without traffic or moving a previous connection',
     (tester) async {
       final service = _Grouped();
@@ -287,6 +375,13 @@ void main() {
       final bar = find.byKey(const Key('galaxy-next-day'));
       expect(bar, findsOneWidget);
       expect(find.text('Next connection · QUIC 10811'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('current-route')),
+          matching: find.textContaining('v3 ×1 · legacy ×1'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Next connection · QUIC 10812'), findsNothing);
       expect(find.text('Priority 1 · 2 paths'), findsOneWidget);
       expect(find.text('Priority 2 · 1 path'), findsOneWidget);
@@ -355,6 +450,7 @@ void main() {
       await tick();
       expect(find.text('Next connection · QUIC 10811'), findsNothing);
       expect(find.text('Next connection · QUIC 10812'), findsOneWidget);
+      expect(find.text('TCP 1081 · v3 ×2'), findsOneWidget);
       final pausedPolls = service.polls;
       service.next = 0;
       await tick();

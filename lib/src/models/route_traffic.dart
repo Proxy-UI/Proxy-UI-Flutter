@@ -5,8 +5,11 @@ import 'website_rule.dart';
 typedef RouteCounts = ({int routes, int open});
 const noRoutes = (routes: 0, open: 0);
 typedef FlowKey = (String, RouteKey);
-typedef FlowSample = ({RouteCounts counts, bool fresh});
+typedef FlowSample = ({RouteCounts counts, bool fresh, int v3, int legacy});
 typedef RouteExit = ({GraphTraffic graph, NodeTarget pin, RouteCounts counts});
+
+String wireCounts(int v3, int legacy) =>
+    [if (v3 > 0) 'v3 ×$v3', if (legacy > 0) 'legacy ×$legacy'].join(' · ');
 
 /// Open streams come first, even when their start is outside the minute.
 /// Equal counts retain the user's chain order.
@@ -41,6 +44,8 @@ Map<FlowKey, FlowSample> parseFlows(List rows) {
         result[(id, NodeTarget.fromPin(pin).key)] = (
           counts: counts,
           fresh: pin['recent_selection'] == true,
+          v3: pin['active_v3'] as int? ?? 0,
+          legacy: pin['active_legacy'] as int? ?? 0,
         );
       }
     }
@@ -81,6 +86,12 @@ class GraphTraffic {
   bool get hasTraffic => total != noRoutes;
   bool get assigned => isDefault || sites.isNotEmpty;
   RouteCounts at(NodeTarget pin) => _samples[pin.key]?.counts ?? noRoutes;
+
+  String activeWires(NodeTarget pin) {
+    final sample = _samples[pin.key];
+    if (sample == null) return '';
+    return wireCounts(sample.v3, sample.legacy);
+  }
 }
 
 class RouteTraffic {

@@ -3,9 +3,13 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
 
+import '../../models/adaptive_access.dart';
+import '../../models/graph_draft.dart';
+import '../../models/node_model.dart';
 import '../../models/route_graph.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
+import '../../services/build_capabilities.dart';
 import '../../services/website_rules.dart';
 import 'common.dart';
 import 'pin_info.dart';
@@ -15,15 +19,43 @@ Future<String?> showGraphEditor(
   ProxyState state, {
   RouteGraph? graph,
   NodeTarget? first,
-}) => showDialog<String>(
-  context: context,
-  requestFocus: true,
-  builder: (_) => GraphEditor(state: state, graph: graph, first: first),
-);
+}) async {
+  final integrated =
+      state.websiteRules.supportsGraphEditor &&
+      !BuildCapabilities.usesPacketTunnel;
+  if (integrated && state.access.snapshot == null) {
+    await state.access.read(afterEdit: true);
+    if (!context.mounted) return null;
+    if (state.access.snapshot == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(context.l10n.accessStatusUnknown)));
+      return null;
+    }
+  }
+  final snapshot = integrated ? state.access.snapshot : null;
+  return showDialog<String>(
+    context: context,
+    requestFocus: true,
+    builder: (_) => GraphEditor(
+      state: state,
+      graph: graph,
+      first: first,
+      snapshot: snapshot,
+    ),
+  );
+}
 
 class GraphEditor extends StatefulWidget {
-  const GraphEditor({super.key, required this.state, this.graph, this.first});
+  const GraphEditor({
+    super.key,
+    required this.state,
+    required this.snapshot,
+    this.graph,
+    this.first,
+  });
   final ProxyState state;
+  final AccessSnapshot? snapshot;
   final RouteGraph? graph;
   final NodeTarget? first;
 
@@ -36,7 +68,12 @@ class _GraphEditorState extends State<GraphEditor> {
   late final _name = TextEditingController(text: widget.graph?.name);
   final _nameFocus = FocusNode(debugLabel: 'New route graph name');
   Animation<double>? _opening;
-  late final _chain = <NodeTarget>[?widget.first, ...?widget.graph?.chain];
+  late final _draft = GraphDraft(
+    previous: widget.graph,
+    first: widget.first,
+    snapshot: widget.snapshot,
+    secure: widget.state.config.secureTransport,
+  );
   late int _timeout = widget.graph?.timeoutMs ?? 3000;
   late bool _default = widget.graph == null
       ? store.graphs.isEmpty
@@ -59,7 +96,7 @@ class _GraphEditorState extends State<GraphEditor> {
     // The platform may disconnect the first IME client during the route
     // transition. Only reclaim an empty dialog, never another control.
     if (_name.text.isEmpty &&
-        _chain.length == (widget.first == null ? 0 : 1) &&
+        _draft.rows.length == (widget.first == null ? 0 : 1) &&
         _nameFocus.enclosingScope?.hasPrimaryFocus == true &&
         ModalRoute.isCurrentOf(context) == true) {
       _nameFocus.requestFocus();
@@ -74,32 +111,41 @@ class _GraphEditorState extends State<GraphEditor> {
     super.dispose();
   }
 
-  Future<void> _pick([int? index]) async {
-    final selected = await showDialog<NodeTarget>(
+  Future<void> _pick({int? rank, List<NodeTarget>? replacing}) async {
+    final removed = {
+      for (final pin in replacing ?? const <NodeTarget>[]) pin.key,
+    };
+    final selected = await showDialog<List<NodeTarget>>(
       context: context,
       builder: (_) => _EndpointPicker(
         state: widget.state,
-        excluded: {
-          for (final (i, node) in _chain.indexed)
-            if (i != index) node.key,
-        },
+        snapshot: _draft.snapshot,
+        capacity: _draft.remaining + removed.length,
+        excluded: [
+          for (final pin in _draft.pins)
+            if (!removed.contains(pin.key)) pin,
+        ],
       ),
     );
     if (selected == null || !mounted) return;
     setState(() {
       _error = null;
-      if (index == null) {
-        _chain.add(selected);
+      if (rank == null) {
+        _draft.rows.add(selected);
+      } else if (replacing == null) {
+        _draft.rows[rank].addAll(selected);
       } else {
-        _chain[index] = selected;
+        final row = _draft.rows[rank];
+        final start = row.indexOf(replacing.first);
+        row.replaceRange(start, start + replacing.length, selected);
       }
     });
   }
 
-  void _move(int index, int rank) {
+  void _remove(int index, List<NodeTarget> group) {
     setState(() {
-      final node = _chain.removeAt(index);
-      _chain.insert(rank, node);
+      final row = _draft.rows[index]..removeWhere(group.contains);
+      if (row.isEmpty) _draft.rows.removeAt(index);
     });
   }
 
@@ -114,10 +160,19 @@ class _GraphEditorState extends State<GraphEditor> {
           widget.graph?.id ??
           'r${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}',
       name: _name.text.trim(),
-      chain: _chain,
+      chain: _draft.pins,
       timeoutMs: _timeout,
     );
-    final error = await store.saveGraph(graph, makeDefault: _default);
+    final integrated = _draft.snapshot != null;
+    final error = await store.saveGraph(
+      graph,
+      makeDefault: _default,
+      edit: integrated ? _draft.edit(graph.id, makeDefault: _default) : null,
+    );
+    if (integrated &&
+        (error == null || error == WebsiteRuleError.graphConflict)) {
+      await widget.state.access.read(afterEdit: true);
+    }
     if (!mounted) return;
     if (error == null) {
       Navigator.of(context).pop(graph.id);
@@ -154,7 +209,13 @@ class _GraphEditorState extends State<GraphEditor> {
     );
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
-    final error = await store.deleteGraph(graph.id);
+    final view = _draft.snapshot;
+    final error = view == null
+        ? await store.deleteGraph(graph.id)
+        : await store.deleteReviewedGraph(graph, view.generation);
+    if (view != null && error == null) {
+      await widget.state.access.read(afterEdit: true);
+    }
     if (!mounted) return;
     if (error == null) {
       Navigator.pop(context);
@@ -171,12 +232,7 @@ class _GraphEditorState extends State<GraphEditor> {
     final s = context.l10n;
     final theme = Theme.of(context);
     final graph = widget.graph;
-    final compact = MediaQuery.sizeOf(context).width < 520;
-    final view = widget.state.access.snapshot;
-    final expanded = view?.withVerifiedPaths(_chain);
-    final binding = graph == null || view?.settings(graph.id) == null
-        ? null
-        : view?.selection(graph.id);
+    final rows = _draft.rows;
     final pinned = graph != null && store.defaultId == graph.id;
     final referenced = graph != null && store.referenced(graph.id);
     final times = ({1000, 2000, 3000, 5000, 8000, 10000, _timeout}.toList()
@@ -206,15 +262,6 @@ class _GraphEditorState extends State<GraphEditor> {
                 if (_error != null) setState(() => _error = null);
               },
             ),
-            if (graph != null) ...[
-              const SizedBox(height: 6),
-              SelectableText(
-                'ID · ${graph.id}',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
             const SizedBox(height: 18),
             Row(
               children: [
@@ -223,31 +270,14 @@ class _GraphEditorState extends State<GraphEditor> {
                 ),
                 TextButton.icon(
                   icon: const Icon(Icons.add, size: 18),
-                  onPressed: _busy || _chain.length >= 8 ? null : () => _pick(),
+                  onPressed: _busy || _draft.remaining == 0
+                      ? null
+                      : () => _pick(),
                   label: Text(s.routeAddHop),
                 ),
               ],
             ),
-            if (expanded != null && expanded.length > _chain.length)
-              OutlinedButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () => setState(() {
-                        _chain
-                          ..clear()
-                          ..addAll(expanded);
-                      }),
-                icon: const Icon(Icons.playlist_add),
-                label: Text(s.accessAddPaths),
-              ),
-            if (binding != null && !binding.matchesPins(_chain))
-              Text(
-                s.accessReviewGraph,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
-            if (_chain.isEmpty)
+            if (rows.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(
@@ -257,22 +287,27 @@ class _GraphEditorState extends State<GraphEditor> {
                   ),
                 ),
               ),
-            for (final (i, node) in _chain.indexed) ...[
+            for (final (i, row) in rows.indexed) ...[
               const SizedBox(height: 6),
               _HopEditor(
-                node: node,
+                pins: row,
                 state: widget.state,
-                compact: compact,
                 rank: i,
-                count: _chain.length,
-                onTap: _busy ? null : () => _pick(i),
-                onRank: _busy ? null : (rank) => _move(i, rank),
-                remove: _busy ? null : () => setState(() => _chain.removeAt(i)),
+                count: rows.length,
+                onTap: _busy ? null : (pins) => _pick(rank: i, replacing: pins),
+                onRank: _busy
+                    ? null
+                    : (rank) => setState(() => _draft.move(i, rank)),
+                remove: _busy ? null : (pins) => _remove(i, pins),
+                addPeer:
+                    _busy || _draft.remaining == 0 || _draft.snapshot == null
+                    ? null
+                    : () => _pick(rank: i),
               ),
             ],
             const SizedBox(height: 16),
             Text(
-              s.routeOrderedHint,
+              _draft.snapshot == null ? s.routeOrderedHint : s.routeNodeHint,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -337,7 +372,7 @@ class _GraphEditorState extends State<GraphEditor> {
             final name = value.text.trim();
             final canSave =
                 !_busy &&
-                _chain.isNotEmpty &&
+                rows.isNotEmpty &&
                 name.isNotEmpty &&
                 (name.length * 3 <= 256 || utf8.encode(name).length <= 256);
             return FilledButton(
@@ -353,123 +388,159 @@ class _GraphEditorState extends State<GraphEditor> {
 
 class _HopEditor extends StatelessWidget {
   const _HopEditor({
-    required this.node,
+    required this.pins,
     required this.state,
-    required this.compact,
     required this.rank,
     required this.count,
     required this.onTap,
     required this.onRank,
     required this.remove,
+    required this.addPeer,
   });
-  final NodeTarget node;
+  final List<NodeTarget> pins;
   final ProxyState state;
-  final bool compact;
   final int rank, count;
-  final VoidCallback? onTap, remove;
+  final ValueChanged<List<NodeTarget>>? onTap, remove;
   final ValueChanged<int>? onRank;
+  final VoidCallback? addPeer;
 
   @override
   Widget build(BuildContext context) {
     final s = context.l10n;
     final theme = Theme.of(context);
-    String labelFor(int index) =>
-        index == 0 ? s.routePrimary : s.routeBackup(index);
-    final title = labelFor(rank);
-    final stale = state.nodes.isNotEmpty && pinNode(state, node) == null;
-    final label = InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          children: [
-            Expanded(
-              child: HopLabel(
-                node,
-                state,
-                subtitle:
-                    '${node.endpoint.transport.label} · ${node.endpoint.address}',
-              ),
-            ),
-            const Icon(Icons.edit_outlined, size: 17),
-          ],
-        ),
-      ),
-    );
-    final actions = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (count > 1)
-          PopupMenuButton<int>(
-            key: ValueKey('route-rank-$rank'),
-            tooltip: s.routeSetPriority,
-            icon: const Icon(Icons.format_list_numbered_rounded, size: 20),
-            enabled: onRank != null,
-            onSelected: onRank,
-            itemBuilder: (context) => [
-              for (var i = 0; i < count; i++)
-                CheckedPopupMenuItem(
-                  value: i,
-                  checked: rank == i,
-                  child: Text(labelFor(i)),
-                ),
-            ],
-          ),
-        IconButton(
-          onPressed: remove,
-          tooltip: s.routeRemoveHop,
-          icon: const Icon(Icons.close, size: 18),
-          visualDensity: VisualDensity.compact,
-        ),
-      ],
-    );
+    String label(int i) => i == 0 ? s.routePrimary : s.routeBackup(i);
+    final groups = nodeRuns(pins);
     return Material(
-      color: theme.colorScheme.surfaceContainerHighest,
+      color: theme.colorScheme.surfaceContainerHigh,
       borderRadius: BorderRadius.circular(14),
       clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
+            child: Row(
               children: [
-                if (compact)
-                  Expanded(
-                    child: Text(title, style: theme.textTheme.labelMedium),
-                  )
-                else ...[
-                  Text(title, style: theme.textTheme.labelMedium),
-                  Expanded(child: label),
-                ],
-                actions,
+                Expanded(
+                  child: Text(
+                    label(rank),
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ),
+                if (count > 1 || addPeer != null)
+                  PopupMenuButton<int>(
+                    key: ValueKey('route-rank-$rank'),
+                    icon: const Icon(Icons.more_horiz),
+                    tooltip: s.routeSetPriority,
+                    enabled: onRank != null,
+                    onSelected: (i) =>
+                        i < 0 ? addPeer?.call() : onRank?.call(i),
+                    itemBuilder: (context) => [
+                      if (count > 1)
+                        for (var i = 0; i < count; i++)
+                          CheckedPopupMenuItem(
+                            value: i,
+                            checked: rank == i,
+                            child: Text(label(i)),
+                          ),
+                      if (addPeer != null)
+                        PopupMenuItem(value: -1, child: Text(s.routeAddPeer)),
+                    ],
+                  ),
               ],
             ),
-            if (compact) label,
-            if (stale)
-              Text(
-                s.websiteNodeMissing,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
+          ),
+          for (final group in groups)
+            ListTile(
+              visualDensity: VisualDensity.compact,
+              contentPadding: const EdgeInsetsDirectional.only(
+                start: 12,
+                end: 4,
               ),
-          ],
-        ),
+              title: HopLabel(
+                group.first,
+                state,
+                pinned: group.length == 1,
+                subtitle: _endpoints(group),
+              ),
+              subtitle:
+                  state.nodes.isNotEmpty &&
+                      group.any((pin) => pinNode(state, pin) == null)
+                  ? Text(
+                      s.routePinMissing,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
+                    )
+                  : null,
+              trailing: IconButton(
+                tooltip: s.routeRemoveHop,
+                onPressed: remove == null ? null : () => remove!(group),
+                icon: const Icon(Icons.close, size: 18),
+              ),
+              onTap: onTap == null ? null : () => onTap!(group),
+            ),
+        ],
       ),
     );
   }
 }
 
+String _endpoints(List<NodeTarget> pins) => [
+  if (pins.first.displayName != pins.first.endpoint.address &&
+      pins.first.nodeId != pins.first.endpoint.host)
+    pins.first.endpoint.host,
+  for (final p in pins) '${p.endpoint.transport.label} ${p.endpoint.port}',
+].join(' · ');
+
 class _EndpointPicker extends StatefulWidget {
-  const _EndpointPicker({required this.state, required this.excluded});
+  const _EndpointPicker({
+    required this.state,
+    required this.excluded,
+    required this.capacity,
+    required this.snapshot,
+  });
   final ProxyState state;
-  final Set<RouteKey> excluded;
+  final List<NodeTarget> excluded;
+  final int capacity;
+  final AccessSnapshot? snapshot;
   @override
   State<_EndpointPicker> createState() => _EndpointPickerState();
 }
 
 class _EndpointPickerState extends State<_EndpointPicker> {
   String _query = '';
+  NodeInfo? _checking;
+  late final _used = {
+    for (final pin in widget.excluded) socketKey(pin.endpoint),
+  };
+
+  List<NodeTarget> _ports(NodeInfo node) {
+    final local = [
+      for (final ep in widget.state.endpointsOf(node))
+        NodeTarget(node.nodeId, ep),
+    ];
+    return (widget.snapshot?.withVerifiedPaths(local) ?? local)
+        .where((pin) => !_used.contains(socketKey(pin.endpoint)))
+        .toList();
+  }
+
+  Future<void> _select(NodeInfo node, List<NodeTarget> pins) async {
+    final state = widget.state;
+    if (widget.snapshot != null && !state.quicSupportOf(node).known) {
+      setState(() => _checking = node);
+      await state.confirmQuicSupport(node);
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      setState(() => _checking = null);
+      if (!state.nodes.contains(node)) return;
+      pins = _ports(node);
+    }
+    if (pins.isNotEmpty && pins.length <= widget.capacity) {
+      Navigator.pop(context, pins);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.l10n;
@@ -495,20 +566,23 @@ class _EndpointPickerState extends State<_EndpointPicker> {
               child: ListenableBuilder(
                 listenable: state,
                 builder: (context, _) {
-                  final options = <NodeTarget>[
-                    for (final node in state.nodes)
-                      for (final e in state.endpointsOf(node))
-                        if (!widget.excluded.any(
-                              (key) =>
-                                  key.$2 == e.host &&
-                                  key.$3 == e.port &&
-                                  key.$4 == e.transport,
-                            ) &&
-                            '${node.nodeId} ${node.region} ${e.label} ${e.transport.label}'
-                                .toLowerCase()
-                                .contains(_query))
-                          NodeTarget(node.nodeId, e),
-                  ];
+                  final options = <(NodeInfo, List<NodeTarget>)>[];
+                  for (final node in state.nodes) {
+                    final pins = _ports(node);
+                    if (pins.isEmpty ||
+                        !'${node.nodeId} ${node.region} ${_endpoints(pins)}'
+                            .toLowerCase()
+                            .contains(_query)) {
+                      continue;
+                    }
+                    if (widget.snapshot != null) {
+                      options.add((node, pins));
+                    } else {
+                      for (final pin in pins) {
+                        options.add((node, [pin]));
+                      }
+                    }
+                  }
                   if (options.isEmpty) {
                     return Center(
                       child: Text(
@@ -519,23 +593,52 @@ class _EndpointPickerState extends State<_EndpointPicker> {
                     );
                   }
                   return ListView.builder(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
                     itemCount: options.length,
                     itemBuilder: (context, i) {
-                      final node = options[i];
+                      final (node, pins) = options[i];
+                      final fits = pins.length <= widget.capacity;
                       return ListTile(
                         contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 6,
+                          horizontal: 4,
                         ),
                         title: HopLabel(
-                          node,
+                          pins.first,
                           state,
-                          subtitle: node.endpoint.address,
+                          pinned: pins.length == 1,
+                          subtitle: _endpoints(pins),
                         ),
-                        trailing: RouteTag(
-                          node.endpoint.transport.label,
-                          accent: node.endpoint.isQuic,
-                        ),
-                        onTap: () => Navigator.of(context).pop(node),
+                        subtitle: fits ? null : Text(s.routeChooseOne),
+                        onTap: !fits || _checking != null
+                            ? null
+                            : () => _select(node, pins),
+                        trailing: _checking == node
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : pins.length == 1
+                            ? const Icon(Icons.add, size: 19)
+                            : PopupMenuButton<NodeTarget>(
+                                enabled: _checking == null,
+                                tooltip: s.routePickCarrier,
+                                key: ValueKey(('carrier', pins.first.key)),
+                                icon: const Icon(Icons.expand_more),
+                                onSelected: (pin) =>
+                                    Navigator.pop(context, [pin]),
+                                itemBuilder: (context) => [
+                                  for (final pin in pins)
+                                    PopupMenuItem(
+                                      value: pin,
+                                      child: Text(
+                                        '${pin.endpoint.transport.label} · ${pin.endpoint.address}',
+                                      ),
+                                    ),
+                                ],
+                              ),
                       );
                     },
                   );

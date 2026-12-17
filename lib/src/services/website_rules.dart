@@ -13,6 +13,8 @@ enum WebsiteRuleError {
   ruleLimitReached,
   ruleLimitBelowCount,
   invalidGraph,
+  graphConflict,
+  wireMinimum,
   inUse,
   invalidPolicy,
   notRunning,
@@ -23,7 +25,12 @@ enum WebsiteRuleError {
     'invalid_rule_limit' => invalidRuleLimit,
     'rule_limit_reached' => ruleLimitReached,
     'rule_limit_below_count' => ruleLimitBelowCount,
-    'invalid_graph' || 'unknown_graph' || 'unknown_node' => invalidGraph,
+    'invalid_graph' ||
+    'unknown_graph' ||
+    'unknown_node' ||
+    'invalid_access' => invalidGraph,
+    'access_conflict' => graphConflict,
+    'wire_minimum' => wireMinimum,
     'route_in_use' => inUse,
     'invalid_policy' => invalidPolicy,
     'not_running' => notRunning,
@@ -46,6 +53,7 @@ class WebsiteRules extends ChangeNotifier {
   String? _defaultId;
   bool _graphsPaused = false;
   bool _supportsGraphActions = false;
+  bool _supportsGraphEditor = false;
   bool _supportsRouting = false;
   bool _loaded = false;
   bool _busy = false;
@@ -159,6 +167,7 @@ class WebsiteRules extends ChangeNotifier {
   String? get defaultId => _defaultId;
   bool get graphsPaused => _graphsPaused;
   bool get supportsGraphActions => _supportsGraphActions;
+  bool get supportsGraphEditor => _supportsGraphEditor;
   bool get supportsRouting => _supportsRouting;
   bool get isLoaded => _loaded;
   bool get isBusy => _busy;
@@ -217,14 +226,24 @@ class WebsiteRules extends ChangeNotifier {
   Future<WebsiteRuleError?> saveGraph(
     RouteGraph graph, {
     required bool makeDefault,
+    Map<String, Object?>? edit,
   }) => _apply({
-    'action': 'set_graph',
+    'action': edit == null ? 'set_graph' : 'save_graph_v2',
     'graph': graph.toJson(),
-    'make_default': makeDefault,
+    if (edit == null) 'make_default': makeDefault else 'edit': edit,
   });
 
   Future<WebsiteRuleError?> deleteGraph(String id) =>
       _apply({'action': 'delete_graph', 'id': id});
+
+  Future<WebsiteRuleError?> deleteReviewedGraph(
+    RouteGraph graph,
+    int generation,
+  ) => _apply({
+    'action': 'delete_graph_v2',
+    'previous': graph.toJson(),
+    'expected_generation': generation,
+  });
 
   Future<WebsiteRuleError?> setDefault(String? id) =>
       _apply({'action': 'set_default', 'graph_id': id});
@@ -286,6 +305,7 @@ class WebsiteRules extends ChangeNotifier {
       _status = RouteStatus.fromJson(data, json['events'] as List? ?? const []);
       _supportsRouting = true;
       _supportsGraphActions = json.containsKey('graphs_paused');
+      _supportsGraphEditor = json['graph_editor_version'] == 2;
       final rows = data['graphs'] as List;
       if (rows.isNotEmpty) {
         _canSample = (rows.first as Map).containsKey('flows');

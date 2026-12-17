@@ -92,32 +92,27 @@ profile's 1024-rule default. The app rejects a limit below the saved rule count.
 When setup fails, the next eligible node takes over. If all nodes fail the connection stops.
 Existing streams and application data are never replayed. Clear the default to restore the usual upstream and automatic routing policy.
 
-### Adaptive access
+### Choosing a node
 
-On builds with native website routing, **Website rules → Access** shows entry
-reachability and forwarding quality separately. A working Ping can coexist
-with stalled downloads. The original graph order remains in force until you
-enable **Skip isolated paths** for that graph. You can group adjacent entries
-at the same priority to let the client compare them. After changing a chain,
-review its pins in **Access** before using its adaptive policy again.
-Editing a policy keeps legacy permission tied to the exact saved endpoint,
-including the port. If a status refresh fails, affected graphs show that
-forwarding status is unavailable until a fresh reading arrives.
+With 2.8.1 and native 0.13.3, use **Website rules → Route graphs**. Tap a
+node to compare its known TCP and QUIC addresses at one priority. Expand
+the node to add just one carrier. For QUIC first and TCP as backup, add
+those two entries separately. A priority shares one timeout. Each graph
+holds up to eight endpoints. Saved chains retain their order.
 
-Route graphs open even while access status is loading. Cards show forwarding
-quality only when the reported endpoints match the graph in the same order.
+**Open connections** shows the actual session versions. **Next connection**
+is the current prediction. **Route details** separates entry reachability,
+forwarding quality and v3 support. When the relay has confirmed management
+only, the client leaves the forwarding version unconfirmed. An explicit
+legacy-only forwarding offer is shown as v3 unsupported.
 
-Choose **Automatic** for an ordinary upstream to allow verified alternatives
-on the same node. Select the permitted endpoints and mark only known legacy
-deployments as compatible with legacy. The client prefers v3 and remembers
-the minimum version by node, host and service. Reset a minimum only after
-checking the deployment. Enabling advertised ports applies to the same host.
-Only mark the key as dedicated if it belongs to that identity alone.
-
-The native library makes every connection decision. A change affects new
-streams only. Older libraries keep their original settings and display an
-upgrade hint when the access operations are unavailable. iOS and the Mac
-App Store edition use a separate packet tunnel and omit these controls.
+If saving **Prefer v3** in 2.8.0 stopped traffic on a legacy relay, open
+the affected graph and choose **Restore automatic selection**. Check the
+addresses before confirming. Keep the restriction if v3 is mandatory.
+Verified v3 minimums stay in force. A manual connection can also select
+one carrier on an existing automatic upstream without deleting the others.
+These controls apply to native website routing. iOS and the Mac App Store
+edition use a separate packet tunnel.
 
 ### Route activity and controls
 

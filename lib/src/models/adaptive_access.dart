@@ -1,4 +1,5 @@
 import 'route_graph.dart';
+import 'route_traffic.dart';
 import 'upstream_endpoint.dart';
 import 'website_rule.dart';
 
@@ -40,7 +41,12 @@ class AccessPath {
   AccessPath.fromJson(Map json)
     : pin = NodeTarget.fromPin(json['hop'] as Map),
       wire = json['wire'] as String?,
+      activeV3 = json['active']?['v3'] as int? ?? 0,
+      activeLegacy = json['active']?['legacy'] as int? ?? 0,
       controlWire = json['control_wire'] as String?,
+      v3Supported = json['v3_supported'] as bool?,
+      legacyLocked = json['legacy_locked'] == true,
+      serviceUnavailable = json['service_unavailable'] == true,
       tier = json['tier'] as int,
       reachable = json['reachable'] as bool?,
       identityFailure = json['identity_failure'] == true,
@@ -59,8 +65,11 @@ class AccessPath {
       (wire == 'v3' || wire == 'legacy');
 
   final NodeTarget pin;
+  final int activeV3, activeLegacy;
+  int get active => activeV3 + activeLegacy;
   final String? wire, controlWire;
-  final bool? reachable;
+  final bool? reachable, v3Supported;
+  final bool serviceUnavailable, legacyLocked;
   final bool identityFailure, advertised, congested;
   final ForwardingQuality quality;
   final int tier, failures, targets;
@@ -84,6 +93,14 @@ class AccessSelection {
   final bool bound;
   final int? selected;
   final List<AccessPath> candidates;
+
+  AccessPath? get busiest {
+    AccessPath? winner;
+    for (final path in candidates) {
+      if (path.active > (winner?.active ?? 0)) winner = path;
+    }
+    return winner;
+  }
 
   /// The engine assigns consecutive tiers in pin order. A shared host
   /// does not imply that two paths belong to the same group.
@@ -135,6 +152,18 @@ class AccessSnapshot {
     if (policy['version'] != 1) {
       throw const FormatException('Unknown policy version');
     }
+    for (final row in json['fixed_streams'] as List? ?? const []) {
+      final endpoint = row['endpoint'] as Map;
+      final active = row['active'] as Map;
+      _fixed[(
+        endpoint['host'] as String,
+        endpoint['port'] as int,
+        UpstreamTransport.values.byName(endpoint['transport'] as String),
+      )] = (
+        v3: active['v3'] as int,
+        legacy: active['legacy'] as int,
+      );
+    }
     for (final selection in selections) {
       final services = _byGraph[selection.graphId] ??= {};
       if (services.containsKey(selection.service)) {
@@ -149,6 +178,19 @@ class AccessSnapshot {
   final AccessMap policy;
   final Set<String> locked;
   final List<AccessSelection> selections;
+  final _fixed = <(String, int, UpstreamTransport), ({int v3, int legacy})>{};
+
+  /// A still-open fixed stream can coexist with an automatic selection
+  /// after switching. Never infer an open stream from a saved preference.
+  String openWires(UpstreamEndpoint? endpoint, [AccessPath? path]) {
+    if (!running || endpoint == null) return '';
+    final fixed = _fixed[(endpoint.host, endpoint.port, endpoint.transport)];
+    final match = path != null && sameSocket(path.pin.endpoint, endpoint);
+    return wireCounts(
+      (fixed?.v3 ?? 0) + (match ? path.activeV3 : 0),
+      (fixed?.legacy ?? 0) + (match ? path.activeLegacy : 0),
+    );
+  }
 
   final _byGraph = <String?, Map<String, AccessSelection>>{};
 
@@ -161,15 +203,31 @@ class AccessSnapshot {
   /// A policy generation binds the complete ordered pins and their tiers.
   /// Forwarding observations can still change the winner within that generation.
   bool sameChoices(AccessSnapshot? previous) {
-    if (previous == null || previous.graphs.length != graphs.length) {
+    if (previous == null ||
+        previous.graphs.length != graphs.length ||
+        previous._fixed.length != _fixed.length ||
+        _fixed.entries.any((e) => previous._fixed[e.key] != e.value)) {
       return false;
     }
     bool unchanged(String? id) {
       final a = selection(id);
       final b = previous.selection(id);
+      if (id == null && a != null && b != null) {
+        if (a.candidates.length != b.candidates.length) return false;
+        for (final (i, path) in a.candidates.indexed) {
+          final old = b.candidates[i];
+          if (path.pin.key != old.pin.key ||
+              path.activeV3 != old.activeV3 ||
+              path.activeLegacy != old.activeLegacy ||
+              path.v3Supported != old.v3Supported) {
+            return false;
+          }
+        }
+      }
       return a?.bound == b?.bound &&
           a?.selected == b?.selected &&
           a?.reason == b?.reason &&
+          a?.choice?.wire == b?.choice?.wire &&
           a?.choice?.pin.key == b?.choice?.pin.key &&
           a?.candidates.length == b?.candidates.length;
     }
@@ -205,18 +263,47 @@ class AccessSnapshot {
   };
   AccessMap? settings(String? id) => _byId[id];
 
+  /// A manual choice narrows just this upstream. Keep every saved address
+  /// and its original compatibility index for switching back to automatic.
+  late final List<NodeTarget> savedUpstream = _savedUpstream();
+
+  List<NodeTarget> _savedUpstream() {
+    final upstream = settings(null);
+    if (upstream == null || upstream['mode'] != 'auto') return const [];
+    return [
+      for (final ep in upstream['endpoints'] as List? ?? const [])
+        NodeTarget.fromPin({...ep as Map, 'node_id': upstream['node_id']}),
+    ];
+  }
+
+  AccessMap pinUpstream(int? index) {
+    final upstream = {...settings(null)!}..remove('pinned_endpoint');
+    if (index != null) upstream['pinned_endpoint'] = index;
+    return update(edit(graphId: null, settings: upstream));
+  }
+
   bool skipsIsolated(String? id) {
     if (id == null) return settings(null)?['mode'] == 'auto';
     return settings(id)?['quality_failover'] == true;
   }
 
   AccessSelection? grouped(RouteGraph graph) {
-    final view = selection(graph.id);
+    final view = decision(graph);
     if (!skipsIsolated(graph.id) ||
+        view == null ||
+        !view.tiers.any((tier) => tier.length > 1)) {
+      return null;
+    }
+    return view;
+  }
+
+  AccessSelection? decision(RouteGraph graph, [String service = 'tcp']) {
+    final view = selection(graph.id, service);
+    if (settings(graph.id) == null ||
         view == null ||
         !view.bound ||
         !view.matches(graph) ||
-        !view.tiers.any((tier) => tier.length > 1)) {
+        view.tiers.isEmpty) {
       return null;
     }
     return view;
@@ -273,6 +360,72 @@ class AccessSnapshot {
         if (!_byId.containsKey(graphId)) ?settings,
       ],
     };
+  }
+
+  /// The old editor saved an empty compatibility list as "v3 only".
+  /// Changing this requires an explicit review of the original local pins.
+  /// Never expand to server advertisements or reset persisted version floors.
+  List<NodeTarget> repairable(String? graphId) {
+    final current = settings(graphId);
+    final view = selection(graphId);
+    if (view == null ||
+        !view.bound ||
+        current?['wire'] != 'auto' ||
+        current?['min_wire'] != 'v3' ||
+        (current?['legacy_baseline'] as List?)?.isNotEmpty == true ||
+        view.candidates.any((p) => p.identityFailure)) {
+      return const [];
+    }
+    final pins = view.candidates.where((p) => !p.advertised).toList();
+    if (pins.isEmpty) {
+      return const [];
+    }
+    if (graphId == null) {
+      final saved = savedUpstream;
+      final index = current?['pinned_endpoint'] as int?;
+      if (index != null) {
+        if (pins.length != 1 ||
+            saved.elementAtOrNull(index)?.key != pins.first.pin.key) {
+          return const [];
+        }
+      } else if (saved.length != pins.length ||
+          saved.indexed.any((e) => e.$2.key != pins[e.$1].pin.key)) {
+        return const [];
+      }
+    }
+    final eligible = pins.where(
+      (p) => !p.legacyLocked && p.v3Supported != true,
+    );
+    if (running &&
+        !eligible.any((p) => p.serviceUnavailable || p.reachable == false)) {
+      return const [];
+    }
+    return [for (final path in eligible) path.pin];
+  }
+
+  AccessMap repair(String? graphId, List<NodeTarget> approved) {
+    final saved = graphId == null
+        ? savedUpstream
+        : [for (final p in selection(graphId)!.candidates) p.pin];
+    final eligible = {for (final pin in repairable(graphId)) pin.key};
+    final keys = {
+      for (final pin in approved)
+        if (eligible.contains(pin.key)) pin.key,
+    };
+    final baseline = [
+      for (final (i, pin) in saved.indexed)
+        if (keys.contains(pin.key)) i,
+    ];
+    if (baseline.isEmpty) throw const FormatException('Empty graph repair');
+    final edited = edit(
+      graphId: graphId,
+      settings: {
+        ...settings(graphId)!,
+        'min_wire': 'legacy',
+        'legacy_baseline': baseline,
+      },
+    );
+    return update(edited);
   }
 
   AccessMap update(

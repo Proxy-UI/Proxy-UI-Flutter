@@ -7,7 +7,7 @@ import '../../models/route_traffic.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
 import '../../services/adaptive_access.dart';
-import 'access_panel.dart';
+import 'route_status.dart';
 import 'common.dart';
 
 String accessEndpoint(NodeTarget pin) =>
@@ -32,14 +32,14 @@ class AutomaticRoutes extends StatelessWidget {
     required this.decision,
     required this.flows,
     required this.enabled,
-    this.compact = false,
+    this.dns,
   });
 
   final ProxyState state;
   final AccessSelection decision;
   final GraphTraffic? flows;
   final bool enabled;
-  final bool compact;
+  final AccessSelection? dns;
 
   @override
   Widget build(BuildContext context) {
@@ -52,6 +52,8 @@ class AutomaticRoutes extends StatelessWidget {
       path: path,
       chosen: choice == path,
       counts: flows?.at(path.pin),
+      activeWires: flows?.activeWires(path.pin) ?? '',
+      skips: state.access.snapshot?.skipsIsolated(decision.graphId) == true,
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -84,6 +86,11 @@ class AutomaticRoutes extends StatelessWidget {
           Text(
             state.websiteRules.graphsPaused ? s.accessPaused : s.routeOffline,
           ),
+        if (enabled && dns != null)
+          Text(
+            'DNS · ${dns!.choice == null ? s.accessUnavailable : accessEndpoint(dns!.choice!.pin)}',
+            style: theme.textTheme.bodySmall,
+          ),
         for (final (i, tier) in decision.tiers.indexed) ...[
           const SizedBox(height: 14),
           Wrap(
@@ -91,7 +98,10 @@ class AutomaticRoutes extends StatelessWidget {
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(s.routeTier(i + 1), style: theme.textTheme.titleSmall),
+              Text(
+                i == 0 ? s.routePrimary : s.routeBackup(i),
+                style: theme.textTheme.titleSmall,
+              ),
               if (tier.length > 1) RouteTag(s.routeSameTier, accent: true),
               Text(
                 s.routePathCount(tier.length),
@@ -99,27 +109,7 @@ class AutomaticRoutes extends StatelessWidget {
               ),
             ],
           ),
-          // AlertDialog requests intrinsic sizes before assigning a width.
-          if (compact)
-            for (final path in tier) card(path)
-          else
-            LayoutBuilder(
-              builder: (context, box) {
-                final minWidth =
-                    MediaQuery.textScalerOf(context).scale(14) * 17;
-                final columns = ((box.maxWidth + 8) / (minWidth + 8))
-                    .floor()
-                    .clamp(1, tier.length);
-                final width = (box.maxWidth - 8 * (columns - 1)) / columns;
-                return Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final path in tier)
-                      SizedBox(width: width, child: card(path)),
-                  ],
-                );
-              },
-            ),
+          for (final path in tier) card(path),
         ],
       ],
     );
@@ -132,25 +122,27 @@ class _Path extends StatelessWidget {
     required this.path,
     required this.chosen,
     required this.counts,
+    required this.activeWires,
+    required this.skips,
   });
 
   final ProxyState state;
   final AccessPath path;
   final bool chosen;
   final RouteCounts? counts;
+  final String activeWires;
+  final bool skips;
 
   @override
   Widget build(BuildContext context) {
     final s = context.l10n;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final blocked =
-        path.identityFailure ||
-        path.quality == ForwardingQuality.isolated ||
-        path.reachable == false;
-    final quality = path.identityFailure
-        ? s.accessAuth
-        : '${s.accessTraffic} · ${qualityLabel(s, path.quality, true)}';
+    final reason = blockedLabel(s, path, skipIsolated: skips);
+    final blocked = reason != null;
+    final quality =
+        reason ??
+        '${s.accessTraffic} · ${qualityLabel(s, path.quality, skips)}';
     final volume = counts;
     return Container(
       key: ValueKey(path.pin.key),
@@ -176,6 +168,8 @@ class _Path extends StatelessWidget {
               if (chosen) RouteTag(s.routeNext, filled: true),
               Text(accessEndpoint(path.pin), style: theme.textTheme.titleSmall),
               if (blocked) RouteTag(s.routeSkipped),
+              if (activeWires.isNotEmpty)
+                Text(activeWires, style: theme.textTheme.labelMedium),
               if (volume != null && volume.open > 0)
                 Text(
                   '${s.routeInUseNow} · ${volume.open}',
@@ -196,6 +190,8 @@ class _Path extends StatelessWidget {
                 : path.pin.endpoint.address,
           ),
           const SizedBox(height: 6),
+          Text(v3Label(s, path), style: theme.textTheme.bodySmall),
+          const SizedBox(height: 4),
           // A relay can negotiate v3 for management while the exit still
           // requires legacy sessions. Neither describes the entry carrier.
           if (path.wire != null || path.controlWire != null) ...[

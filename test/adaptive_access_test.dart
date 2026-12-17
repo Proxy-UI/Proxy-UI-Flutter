@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxy_ui/src/ffi/native_proxy_operations.dart';
 import 'package:proxy_ui/src/models/adaptive_access.dart';
+import 'package:proxy_ui/src/models/graph_draft.dart';
 import 'package:proxy_ui/src/models/route_graph.dart';
 import 'package:proxy_ui/src/models/upstream_endpoint.dart';
 import 'package:proxy_ui/src/models/website_rule.dart';
@@ -93,8 +94,146 @@ class _Native extends FakeProxyService {
 }
 
 void main() {
+  test(
+    'a graph edit moves grants with exact pins and preserves old chains',
+    () {
+      const graph = RouteGraph(
+        id: 'g',
+        name: 'Home',
+        chain: [quic, tcp],
+        timeoutMs: 2000,
+      );
+      final empty = AccessSnapshot.fromJson({
+        'generation': 0,
+        'selections': [],
+        'policy': {'version': 1},
+      });
+      final classic = GraphDraft(
+        previous: graph,
+        snapshot: empty,
+        secure: false,
+      )..move(1, 0);
+      expect(classic.edit('g', makeDefault: false)['policy'], isNull);
+
+      final raw = state(3);
+      final prior = ((raw['policy'] as Map)['graphs'] as List).single as Map;
+      prior.addAll(<String, Object>{
+        'wire': 'auto',
+        'min_wire': 'legacy',
+        'legacy_baseline': [0],
+      });
+      final snapshot = AccessSnapshot.fromJson(raw);
+      final draft = GraphDraft(
+        previous: graph,
+        snapshot: snapshot,
+        secure: false,
+      );
+      expect(draft.rows.length, 1);
+      draft.promote(tcp);
+      final edit = draft.edit('g', makeDefault: true, resume: true);
+      expect(draft.pins.map((p) => p.key), [tcp.key, quic.key]);
+      expect((edit['policy'] as Map)['tiers'], isEmpty);
+      expect((edit['policy'] as Map)['legacy_baseline'], [1]);
+      expect(edit['expected_generation'], 3);
+      expect(edit.containsKey('reset_minimum'), isFalse);
+
+      final secure = GraphDraft(
+        previous: null,
+        snapshot: snapshot,
+        secure: true,
+        first: tcp,
+      );
+      final newPolicy =
+          secure.edit('secure', makeDefault: false)['policy'] as Map;
+      expect(newPolicy['min_wire'], 'v3');
+      expect(newPolicy['legacy_baseline'], isEmpty);
+    },
+  );
+
+  test(
+    'manual connection keeps automatic addresses and their original indices',
+    () {
+      final settings = {
+        'node_id': 'a',
+        'mode': 'auto',
+        'wire': 'auto',
+        'min_wire': 'v3',
+        'endpoints': [
+          for (final pin in [tcp, quic]) pin.toPin()..remove('node_id'),
+        ],
+        'allow_advertised_ports': true,
+      };
+      final snapshot = AccessSnapshot.fromJson({
+        'generation': 4,
+        'selections': [],
+        'policy': {'version': 1, 'upstream': settings},
+      });
+      final edit = snapshot.pinUpstream(1);
+      expect((edit['policy'] as Map)['upstream'], {
+        ...settings,
+        'pinned_endpoint': 1,
+      });
+      final path = {
+        ...candidate(quic),
+        'service_unavailable': true,
+        'wire': null,
+        'control_wire': 'v3',
+      };
+      AccessSnapshot read() => AccessSnapshot.fromJson({
+        'generation': 5,
+        'running': true,
+        'policy': edit['policy'],
+        'selections': [
+          {
+            'service': 'tcp',
+            'reason': 'no_candidate',
+            'bound': true,
+            'candidates': [path],
+          },
+        ],
+      });
+      final pinned = read();
+      expect((pinned.pinUpstream(null)['policy'] as Map)['upstream'], settings);
+      final updated = pinned.repair(null, [tcp, quic]);
+      expect((updated['policy'] as Map)['upstream']['legacy_baseline'], [1]);
+      for (final blocked in [
+        'identity_failure',
+        'legacy_locked',
+        'advertised',
+        'v3_supported',
+      ]) {
+        path[blocked] = true;
+        expect(read().repairable(null), isEmpty);
+        path.remove(blocked);
+      }
+      path['service_unavailable'] = false;
+      path['reachable'] = null;
+      expect(read().repairable(null), isEmpty);
+      path['reachable'] = false;
+      expect(read().repairable(null).single.key, quic.key);
+      expect(read().selection(null)!.candidates.single.v3Supported, isNull);
+    },
+  );
+
   test('only verified alternatives of the same exact pin may be inserted', () {
     final snapshot = AccessSnapshot.fromJson(state(1));
+    final live = AccessSnapshot.fromJson({
+      ...state(1),
+      'fixed_streams': [
+        {
+          'endpoint': quic.toPin()..remove('node_id'),
+          'active': {'v3': 0, 'legacy': 1},
+        },
+      ],
+    });
+    expect(live.sameChoices(snapshot), isFalse);
+    expect(live.openWires(tcp.endpoint), isEmpty);
+    expect(live.openWires(quic.endpoint), 'legacy ×1');
+    final path = AccessPath.fromJson({
+      ...candidate(quic),
+      'active': {'v3': 1, 'legacy': 0},
+    });
+    expect(live.openWires(quic.endpoint, path), 'v3 ×1 · legacy ×1');
     final expanded = snapshot.withVerifiedPaths([tcp]);
     expect(snapshot.ordinary(tcp.endpoint)?.choice?.pin.key, tcp.key);
     expect(snapshot.ordinary(quic.endpoint), isNull);

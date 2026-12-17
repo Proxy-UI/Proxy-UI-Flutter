@@ -11,6 +11,7 @@ import 'common.dart';
 import 'graph_actions.dart';
 import 'graph_editor.dart';
 import 'pin_info.dart';
+import 'route_status.dart';
 import 'traffic_builder.dart';
 
 Future<void> showRouteDetails(
@@ -154,7 +155,14 @@ class _ChainPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final chain = entry.graph.chain;
+    final decision = state.access.snapshot?.decision(entry.graph);
+    final chain = decision == null
+        ? entry.graph.chain
+        : [
+            for (final tier in decision.tiers)
+              tier.where((p) => p == decision.choice).firstOrNull?.pin ??
+                  tier.first.pin,
+          ];
     final shown = chain.take(3);
     final children = <Widget>[];
     for (final (index, pin) in shown.indexed) {
@@ -317,17 +325,23 @@ class _RouteDetailsState extends State<_RouteDetails> {
                           );
                           if (warning != null) return Text(warning);
                           final snapshot = widget.state.access.snapshot;
-                          final grouped = snapshot?.grouped(graph);
+                          final grouped = snapshot?.decision(graph);
                           if (grouped != null) {
-                            return AutomaticRoutes(
-                              state: widget.state,
-                              compact: true,
-                              decision: grouped,
-                              flows: traffic.available ? selected : null,
-                              enabled:
-                                  !traffic.paused &&
-                                  traffic.running &&
-                                  snapshot?.running == true,
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                RouteRepair(state: widget.state, graph: graph),
+                                AutomaticRoutes(
+                                  state: widget.state,
+                                  decision: grouped,
+                                  dns: snapshot?.decision(graph, 'dns'),
+                                  flows: traffic.available ? selected : null,
+                                  enabled:
+                                      !traffic.paused &&
+                                      traffic.running &&
+                                      snapshot?.running == true,
+                                ),
+                              ],
                             );
                           }
                           return Column(
@@ -354,6 +368,7 @@ class _RouteDetailsState extends State<_RouteDetails> {
                                   rank: rank,
                                   pin: pin,
                                   counts: selected.at(pin),
+                                  wires: selected.activeWires(pin),
                                 ),
                             ],
                           );
@@ -390,6 +405,7 @@ class _PinRow extends StatelessWidget {
     required this.rank,
     required this.pin,
     required this.counts,
+    required this.wires,
   });
 
   final ProxyState state;
@@ -397,6 +413,7 @@ class _PinRow extends StatelessWidget {
   final int rank;
   final NodeTarget pin;
   final RouteCounts counts;
+  final String wires;
 
   @override
   Widget build(BuildContext context) {
@@ -430,6 +447,7 @@ class _PinRow extends StatelessWidget {
                   '${pin.endpoint.address} · ${pin.endpoint.transport.label}',
                   style: theme.textTheme.bodySmall,
                 ),
+                if (traffic.running && wires.isNotEmpty) Text(wires),
                 if (traffic.running && traffic.available)
                   Text(
                     s.routeCounts(counts.routes, counts.open),

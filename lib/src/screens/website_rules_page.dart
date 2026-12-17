@@ -13,7 +13,6 @@ import '../providers/proxy_provider.dart';
 import '../services/build_capabilities.dart';
 import '../services/website_rules.dart';
 import '../widgets/node_badges.dart';
-import 'routing/access_panel.dart';
 import 'routing/agent_access.dart';
 import 'routing/common.dart';
 import 'routing/graph_panel.dart';
@@ -61,8 +60,7 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
         }
         if (!BuildCapabilities.usesPacketTunnel &&
             (state.isRunning || state.access.snapshot?.running == true) &&
-            (_tab == 3 ||
-                (_tab == 0 && state.websiteRules.graphs.isNotEmpty))) {
+            _tab == 0) {
           unawaited(state.access.read());
         }
         final store = state.websiteRules;
@@ -175,7 +173,7 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                         ),
                       );
                       return DefaultTabController(
-                        length: BuildCapabilities.usesPacketTunnel ? 3 : 4,
+                        length: 3,
                         child: TabBar(
                           isScrollable: !compact,
                           tabAlignment: compact
@@ -187,7 +185,7 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                           onTap: (index) {
                             setState(() => _tab = index);
                             if (!BuildCapabilities.usesPacketTunnel &&
-                                (index == 3 || index == 0)) {
+                                index == 0) {
                               unawaited(state.access.read());
                             }
                           },
@@ -201,8 +199,6 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                               strings.routeScheduler,
                             ),
                             tab(Icons.smart_toy_outlined, strings.routeAgent),
-                            if (!BuildCapabilities.usesPacketTunnel)
-                              tab(Icons.swap_calls, strings.accessTitle),
                           ],
                         ),
                       );
@@ -216,20 +212,6 @@ class _WebsiteRulesPageState extends State<WebsiteRulesPage> {
                   final side = math.max(16.0, (box.maxWidth - 880) / 2);
                   final key = PageStorageKey('website-routes-$_tab');
                   final inset = EdgeInsets.fromLTRB(side, 20, side, 0);
-                  if (canRoute && _tab == 3) {
-                    return CustomScrollView(
-                      key: key,
-                      slivers: [
-                        SliverPadding(
-                          padding: inset,
-                          sliver: ListenableBuilder(
-                            listenable: state.access,
-                            builder: (_, _) => AccessPanel(state: state),
-                          ),
-                        ),
-                      ],
-                    );
-                  }
                   return CustomScrollView(
                     key: key,
                     slivers: [

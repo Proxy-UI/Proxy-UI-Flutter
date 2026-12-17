@@ -4,11 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
 
 import '../../models/adaptive_access.dart';
+import '../../models/graph_draft.dart';
 import '../../models/route_graph.dart';
 import '../../models/route_traffic.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
-import 'access_panel.dart';
+import 'route_status.dart';
 import 'automatic_routes.dart';
 import 'common.dart';
 import 'graph_actions.dart';
@@ -39,13 +40,10 @@ class GraphPanel extends StatelessWidget {
     final defaultGraph = store.graph(store.defaultId);
     final graph =
         store.graph(selected) ?? defaultGraph ?? store.graphs.firstOrNull;
-    final access = state.access.snapshot;
-    final grouped = graph == null ? null : access?.grouped(graph);
     final warning = graph == null
         ? null
         : accessWarning(s, state.access, graph);
-    final ordered = grouped == null && warning == null;
-    final traffic = store.traffic.value;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -65,6 +63,8 @@ class GraphPanel extends StatelessWidget {
             label: Text(s.routeNew),
           ),
         ),
+        if (defaultGraph == null || store.graphsPaused)
+          RouteRepair(state: state),
         const SizedBox(height: 16),
         if (store.graphsPaused)
           Align(alignment: Alignment.centerLeft, child: ResumeGraphs(store)),
@@ -136,7 +136,7 @@ class GraphPanel extends StatelessWidget {
                           const SizedBox(width: 8),
                           Flexible(
                             child: Text(
-                              ordered ? s.routeFallback : s.accessHeading,
+                              s.routeOrder,
                               style: theme.textTheme.titleSmall?.copyWith(
                                 fontWeight: FontWeight.w600,
                               ),
@@ -164,11 +164,7 @@ class GraphPanel extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Text(
                     warning ??
-                        (ordered
-                            ? s.routeFallbackHint(
-                                timeoutLabel(s, graph.timeoutMs),
-                              )
-                            : '${s.accessTiers} ${s.routeTimeout} · ${timeoutLabel(s, graph.timeoutMs)}'),
+                        s.routeFallbackHint(timeoutLabel(s, graph.timeoutMs)),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: warning == null
                           ? theme.colorScheme.onSurfaceVariant
@@ -176,18 +172,13 @@ class GraphPanel extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (grouped != null)
+                if (warning == null) ...[
                   Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: AutomaticRoutes(
-                      state: state,
-                      decision: grouped,
-                      flows: traffic.available ? traffic.find(graph.id) : null,
-                      enabled: !store.graphsPaused && access?.running == true,
-                    ),
-                  )
-                else if (ordered)
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: RouteRepair(state: state, graph: graph),
+                  ),
                   _Chain(key: ValueKey(graph.id), graph: graph, state: state),
+                ],
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Column(
@@ -197,7 +188,8 @@ class GraphPanel extends StatelessWidget {
                         color: theme.colorScheme.outlineVariant,
                         height: 14,
                       ),
-                      if (ordered) _ExitSummary(state: state, graph: graph),
+                      if (warning == null)
+                        _ExitSummary(state: state, graph: graph),
                       Wrap(
                         spacing: 8,
                         alignment: WrapAlignment.end,
@@ -286,12 +278,28 @@ class _ChainState extends State<_Chain> {
     final matches =
         decision != null && decision.bound && decision.matches(graph);
     final paths = matches ? decision.candidates : const <AccessPath>[];
-    final skips = access?.skipsIsolated(graph.id) == true;
-    final next = widget.state.websiteRules.graphsPaused
-        ? -1
-        : widget.state.access.next(graph, status);
+    final tiers = access?.decision(graph)?.tiers;
+    final rows = tiers == null
+        ? [
+            for (final node in graph.chain) [node],
+          ]
+        : [
+            for (final tier in tiers) [for (final path in tier) path.pin],
+          ];
+    final enabled =
+        !widget.state.websiteRules.graphsPaused &&
+        status.running &&
+        (access?.settings(graph.id) == null || access?.running == true);
+    final next = enabled ? widget.state.access.next(graph, status) : null;
+    final chosen = next == null || next < 0
+        ? null
+        : graph.chain.elementAtOrNull(next);
     final traffic = widget.state.websiteRules.traffic.value;
     final flows = traffic.available ? traffic.find(graph.id) : null;
+    final selected = rows.indexWhere(
+      (row) => row.any((pin) => pin.key == chosen?.key),
+    );
+    final byPin = {for (final path in paths) path.pin.key: path};
     return CustomPaint(
       painter: _Grid(scheme.outlineVariant.withValues(alpha: 0.55)),
       child: LayoutBuilder(
@@ -301,38 +309,36 @@ class _ChainState extends State<_Chain> {
               MediaQuery.textScalerOf(context).scale(14) > 18;
           const connector = 46.0;
           final width = math.max(
-            194.0,
-            (box.maxWidth - 32 - connector * (graph.chain.length - 1)) /
-                graph.chain.length,
+            230.0,
+            (box.maxWidth - 32 - connector * (rows.length - 1)) / rows.length,
           );
           final cards = [
-            for (final (i, node) in graph.chain.indexed) ...[
+            for (final (i, row) in rows.indexed) ...[
               if (i > 0)
                 SizedBox(
                   width: vertical ? null : connector,
-                  height: vertical ? 28 : null,
+                  height: vertical ? 22 : null,
                   child: RotatedBox(
                     quarterTurns: vertical ? 1 : 0,
                     child: CustomPaint(
                       size: const Size(double.infinity, 24),
                       painter: _Connection(
-                        i == next ? scheme.primary : scheme.outlineVariant,
-                        i == next,
+                        i == selected ? scheme.primary : scheme.outlineVariant,
+                        i == selected,
                       ),
                     ),
                   ),
                 ),
               SizedBox(
                 width: vertical ? double.infinity : width,
-                child: _Hop(
+                child: _RankCard(
                   state: widget.state,
-                  node: node,
+                  pins: row,
                   rank: i,
-                  chosen: i == next,
-                  health: status.health(node),
-                  access: paths.elementAtOrNull(i),
-                  skipsIsolated: skips,
-                  counts: flows?.at(node),
+                  chosen: i == selected ? chosen : null,
+                  paths: byPin,
+                  flows: flows,
+                  skips: access?.skipsIsolated(graph.id) == true,
                 ),
               ),
             ],
@@ -347,9 +353,7 @@ class _ChainState extends State<_Chain> {
           return Scrollbar(
             controller: _scroll,
             thumbVisibility:
-                graph.chain.length * width +
-                    32 +
-                    connector * (graph.chain.length - 1) >
+                rows.length * width + 32 + connector * (rows.length - 1) >
                 box.maxWidth + 1,
             child: SingleChildScrollView(
               controller: _scroll,
@@ -412,136 +416,173 @@ class _Connection extends CustomPainter {
       oldDelegate.color != color || oldDelegate.active != active;
 }
 
-class _Hop extends StatelessWidget {
-  const _Hop({
+class _RankCard extends StatelessWidget {
+  const _RankCard({
     required this.state,
-    required this.node,
+    required this.pins,
     required this.rank,
     required this.chosen,
-    required this.health,
-    required this.access,
-    required this.skipsIsolated,
-    required this.counts,
+    required this.paths,
+    required this.flows,
+    required this.skips,
   });
+
   final ProxyState state;
-  final NodeTarget node;
+  final List<NodeTarget> pins;
   final int rank;
-  final bool chosen;
-  final RouteHealth? health;
-  final AccessPath? access;
-  final bool skipsIsolated;
-  final RouteCounts? counts;
+  final NodeTarget? chosen;
+  final Map<RouteKey, AccessPath> paths;
+  final GraphTraffic? flows;
+  final bool skips;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final s = context.l10n;
-    final down =
-        (skipsIsolated && access?.quality == ForwardingQuality.isolated) ||
-        health?.state == Reachability.unreachable ||
-        access?.identityFailure == true ||
-        access?.reachable == false;
-    final latency = health?.latencyMs;
+    final volume = flows == null
+        ? null
+        : pins.fold(noRoutes, (total, pin) => total + flows!.at(pin));
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         color: scheme.surfaceContainerLowest,
         border: Border.all(
-          color: chosen ? scheme.primary : scheme.outlineVariant,
-          width: chosen ? 2 : 1,
+          color: chosen == null ? scheme.outlineVariant : scheme.primary,
+          width: chosen == null ? 1 : 1.5,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: scheme.shadow.withValues(alpha: 0.05),
-            blurRadius: 5,
-            offset: const Offset(0, 2),
-          ),
-        ],
       ),
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              runSpacing: 4,
               children: [
-                Expanded(
-                  child: Text(
-                    rank == 0 ? s.routePrimary : s.routeBackup(rank),
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: chosen ? scheme.primary : scheme.onSurfaceVariant,
-                    ),
+                Text(
+                  rank == 0 ? s.routePrimary : s.routeBackup(rank),
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: chosen == null
+                        ? scheme.onSurfaceVariant
+                        : scheme.primary,
                   ),
                 ),
-                RouteTag(
-                  node.endpoint.transport.label,
-                  accent: node.endpoint.isQuic,
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            HopLabel(node, state, pinned: true),
-            if (counts case final volume?) ...[
-              const SizedBox(height: 5),
-              Text(
-                s.routeStats(volume.routes, volume.open),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: volume.open > 0
-                      ? scheme.primary
-                      : scheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-            if (access case final path?) ...[
-              const SizedBox(height: 8),
-              Text(
-                [
-                  path.identityFailure
-                      ? s.accessAuth
-                      : '${s.accessTraffic} · ${qualityLabel(s, path.quality, skipsIsolated)}',
-                  ?path.wire,
-                  if (path.failures > 0) '${s.accessTimeouts} ${path.failures}',
-                  if (path.retry case final wait?)
-                    s.routeSeconds((wait / 1000).ceil()),
-                ].join(' · '),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color:
-                      path.quality == ForwardingQuality.isolated ||
-                          path.identityFailure
-                      ? scheme.error
-                      : scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: HealthLabel(
-                    health,
-                    label:
-                        health?.state == Reachability.reachable &&
-                            health?.probing == false
-                        ? down
-                              ? s.accessCheck
-                              : (chosen ? s.routeNext : s.routeStandby)
-                        : null,
-                  ),
-                ),
-                if (down)
-                  Text(s.routeSkipped, style: theme.textTheme.labelSmall)
-                else if (latency != null &&
-                    health?.state == Reachability.reachable)
+                if (volume != null && volume != noRoutes)
                   Text(
-                    s.routeMillis(latency),
+                    s.routeStats(volume.routes, volume.open),
                     style: theme.textTheme.labelSmall,
                   ),
               ],
             ),
+            for (final group in nodeRuns(pins)) ...[
+              const SizedBox(height: 7),
+              HopLabel(group.first, state, pinned: group.length == 1),
+              for (final pin in group) ...[
+                const SizedBox(height: 5),
+                _Protocol(
+                  pin: pin,
+                  chosen: chosen?.key == pin.key,
+                  health: state.websiteRules.status.health(pin),
+                  path: paths[pin.key],
+                  skips: skips,
+                  flows: flows,
+                ),
+              ],
+            ],
           ],
         ),
       ),
+    );
+  }
+}
+
+class _Protocol extends StatelessWidget {
+  const _Protocol({
+    required this.pin,
+    required this.chosen,
+    required this.health,
+    required this.path,
+    required this.skips,
+    required this.flows,
+  });
+  final NodeTarget pin;
+  final bool chosen, skips;
+  final RouteHealth? health;
+  final AccessPath? path;
+  final GraphTraffic? flows;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.l10n;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final value = path;
+    final reason = value == null
+        ? null
+        : blockedLabel(s, value, skipIsolated: skips);
+    final failed = reason != null || health?.state == Reachability.unreachable;
+    final opened = flows?.at(pin).open ?? 0;
+    final wires = flows?.activeWires(pin) ?? '';
+    final quality = value?.quality ?? ForwardingQuality.unknown;
+    final color = failed
+        ? scheme.error
+        : chosen
+        ? scheme.primary
+        : scheme.onSurfaceVariant;
+    return Wrap(
+      key: ValueKey(pin.key),
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          accessEndpoint(pin),
+          style: theme.textTheme.labelLarge?.copyWith(color: color),
+        ),
+        if (opened > 0)
+          RouteTag(
+            '${s.routeInUseNow} · ${wires.isEmpty ? opened : wires}',
+            filled: true,
+          )
+        else if (chosen && value?.verified == true)
+          Text(value!.wire!, style: theme.textTheme.labelMedium),
+        if (!failed && value?.v3Supported == false)
+          Text(s.routeV3Unsupported, style: theme.textTheme.labelSmall),
+        if (failed)
+          Text(
+            reason ?? s.healthUnreachable,
+            style: theme.textTheme.labelMedium?.copyWith(color: scheme.error),
+          )
+        else if (quality != ForwardingQuality.healthy &&
+            quality != ForwardingQuality.unknown)
+          Text(
+            qualityLabel(s, quality, skips),
+            style: theme.textTheme.labelMedium,
+          )
+        else if (value?.p90 case final latency?)
+          Text(
+            '${s.routeResponse} ${s.routeMillis(latency)}',
+            style: theme.textTheme.labelSmall,
+          )
+        else if (health?.latencyMs case final latency?
+            when health?.state == Reachability.reachable)
+          Text(
+            '${s.accessCheck} ${s.routeMillis(latency)}',
+            style: theme.textTheme.labelSmall,
+          ),
+        if (failed)
+          RouteTag(s.routeSkipped)
+        else if (chosen)
+          Icon(
+            Icons.check_circle,
+            size: 16,
+            color: scheme.primary,
+            semanticLabel: s.routeNext,
+          ),
+      ],
     );
   }
 }
@@ -553,48 +594,52 @@ class _ExitSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    final decision = state.access.snapshot?.selection(graph.id);
-    final next = state.access.next(graph, state.websiteRules.status);
-    final message = state.websiteRules.graphsPaused
+    final theme = Theme.of(context);
+    final store = state.websiteRules;
+    final view = state.access.snapshot;
+    final decision = view?.decision(graph);
+    final next = state.access.next(graph, store.status);
+    final pin = next == null || next < 0
+        ? null
+        : graph.chain.elementAtOrNull(next);
+    final online =
+        store.status.running && (decision == null || view?.running == true);
+    final message = store.graphsPaused
         ? s.accessPaused
+        : !online
+        ? s.routeOffline
         : next == null
         ? s.accessStatusUnknown
-        : next < 0
+        : pin == null
         ? s.routeExhausted
-        : next == 0 || decision != null
-        ? s.routeReady(graph.chain[next].displayName)
-        : s.routeSkippedCount(next, graph.chain[next].displayName);
+        : '${s.routeNext} · ${accessEndpoint(pin)}';
+    final error = online && !store.graphsPaused && pin == null;
+    final color = error ? theme.colorScheme.error : theme.colorScheme.primary;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Icon(
-            next == null
-                ? Icons.help_outline
-                : next < 0
-                ? Icons.cloud_off
-                : next == 0
-                ? Icons.route_outlined
-                : Icons.hub_outlined,
+            error ? Icons.cloud_off_outlined : Icons.route_outlined,
             size: 18,
-            color: next == null
-                ? scheme.onSurfaceVariant
-                : next == 0
-                ? scheme.primary
-                : scheme.error,
+            color: color,
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: next != null && next < 0
-                    ? scheme.error
-                    : scheme.onSurfaceVariant,
-              ),
+          Text(
+            message,
+            style: theme.textTheme.labelLarge?.copyWith(color: color),
+          ),
+          if (online &&
+              !store.graphsPaused &&
+              pin != null &&
+              decision != null &&
+              decision.reason != 'saved_order')
+            Text(
+              accessReason(s, decision.reason),
+              style: theme.textTheme.bodySmall,
             ),
-          ),
         ],
       ),
     );
