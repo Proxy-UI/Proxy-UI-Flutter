@@ -326,6 +326,7 @@ class ProxyService {
         'tun_bypass_processes': tunBypassProcesses,
         'reverse_geo': reverseGeo,
         'secure_transport': secureTransport,
+        'negotiate_upstream': !secureTransport && !localOnly,
         'set_system_proxy':
             (Platform.isWindows || Platform.isMacOS || Platform.isLinux) &&
             setSystemProxy,

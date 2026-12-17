@@ -17,6 +17,7 @@ import '../ffi/proxy_ffi.dart';
 import '../ffi/proxy_service.dart';
 import '../ffi/apple_packet_tunnel_proxy_service.dart';
 import '../services/build_capabilities.dart';
+import '../models/adaptive_access.dart';
 import '../models/node_catalog_preferences.dart';
 import '../models/node_group_model.dart';
 import '../models/node_health.dart';
@@ -759,6 +760,13 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
         return false;
       }
 
+      if (!localOnly && !BuildCapabilities.usesPacketTunnel) {
+        final error = await _restoreCatalogueAccess();
+        if (error != null) {
+          _lastError = accessError(appStrings, error);
+          return false;
+        }
+      }
       _localOnly = localOnly;
       final result = await _startService(_config);
 
@@ -1705,17 +1713,144 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
     await Clipboard.setData(ClipboardData(text: encoded));
   }
 
-  /// Connect through [node] over [carrier], by default the one [carrierFor]
-  /// picks.
+  // A pre-upgrade selection may have only a saved address. Migrate once
+  // when that exact socket identifies one catalogue entry. A host match
+  // alone, an older native library or a saved user profile is insufficient.
+  Future<AccessFailure?> _restoreCatalogueAccess() async {
+    final anchor = configuredEndpoint;
+    if (anchor == null || _nodes.isEmpty) return null;
+    final matches = _nodes.where((node) => isInUse(node, anchor.transport));
+    if (matches.length != 1) return null;
+    final node = matches.first;
+    if (access.snapshot == null) await access.read(afterEdit: true);
+    final view = access.snapshot;
+    if (view == null ||
+        !view.supportsAutoNodes ||
+        view.nodeProfile(node.nodeId) != null) {
+      return null;
+    }
+    await confirmQuicSupport(node);
+    final edit = view.selectNode(
+      node.nodeId,
+      endpointsOf(node),
+      anchor,
+      automatic: true,
+    );
+    return edit == null ? null : access.apply(edit);
+  }
+
+  /// Prepare the exact catalogue endpoints before publishing the new
+  /// upstream. Explicit controller and map choices pin only the carrier.
   Future<bool> switchToNode(
     NodeInfo node, {
     UpstreamTransport? carrier,
+    bool? automatic,
     bool closeExisting = false,
   }) async {
     if (_isProxyTransitioning) {
       throw StateError(appStrings.proxyOperationIsAlreadyInProgress);
     }
+    if (BuildCapabilities.usesPacketTunnel) {
+      return _switchToNode(node, carrier, closeExisting);
+    }
+    if (!websiteRules.isLoaded && _nodes.contains(node)) {
+      await websiteRules.refresh();
+      if (_isDisposed || _isProxyTransitioning) return false;
+    }
+    if (!websiteRules.supportsGraphEditor) {
+      return _switchToNode(node, carrier, closeExisting);
+    }
 
+    _isProxyTransitioning = true;
+    _lastError = null;
+    _safeNotifyListeners();
+    AccessMap? undo;
+    final original = _config;
+    try {
+      if (access.snapshot == null) await access.read(afterEdit: true);
+      final view = access.snapshot;
+      if (view == null) {
+        _lastError = appStrings.accessStatusUnknown;
+        return false;
+      }
+      final profile = view.nodeProfile(node.nodeId);
+      final pin = profile?['pinned_endpoint'] as int?;
+      final auto = automatic ?? (carrier == null && pin == null);
+      if (auto || carrier == null) await confirmQuicSupport(node);
+      final saved = AccessSnapshot.endpoints(profile);
+      if (auto) {
+        carrier = view.upstream?['node_id'] == node.nodeId && saved.isNotEmpty
+            ? saved.first.endpoint.transport
+            : servesBothCarriers(node)
+            ? UpstreamTransport.quic
+            : node.carrier;
+      } else if (carrier == null && pin != null) {
+        carrier = saved.elementAtOrNull(pin)?.endpoint.transport;
+      }
+      carrier ??= carrierFor(node);
+      final anchor = endpointOf(node, carrier);
+      if (anchor == null) {
+        _lastError = appStrings.accessInvalid;
+        return false;
+      }
+      final known = endpointsOf(node);
+      // A failed catalogue read cannot withdraw a previously saved socket.
+      if (!quicSupportOf(node).known) {
+        for (final old in saved) {
+          if (old.endpoint.isQuic && old.endpoint.host == anchor.host) {
+            known.add(old.endpoint);
+          }
+        }
+      }
+      if (view.upstream?['node_id'] == node.nodeId &&
+          saved.isNotEmpty &&
+          (auto
+              ? !sameSocket(saved.first.endpoint, anchor)
+              : !saved.any((p) => sameSocket(p.endpoint, anchor)))) {
+        _lastError = appStrings.accessInvalid;
+        return false;
+      }
+      final edit = view.selectNode(node.nodeId, known, anchor, automatic: auto);
+      if (edit != null) {
+        final error = await access.apply(edit);
+        if (error != null ||
+            access.snapshot?.nodeProfile(node.nodeId) == null) {
+          _lastError = accessError(
+            appStrings,
+            error ?? AccessFailure.unsupported,
+          );
+          await access.read(afterEdit: true);
+          return false;
+        }
+        undo = access.snapshot!.update(view.policy);
+      }
+    } finally {
+      _isProxyTransitioning = false;
+      _safeNotifyListeners();
+    }
+
+    var switched = false;
+    try {
+      switched =
+          (_isRunning && !closeExisting && isInUse(node, carrier)) ||
+          await _switchToNode(node, carrier, closeExisting);
+      return switched;
+    } finally {
+      // An intervening edit or an authenticated version upgrade wins over
+      // rollback. Never drop a newer policy to undo a failed switch.
+      if (!switched && undo != null && original == _config) {
+        final error = await access.apply(undo);
+        if (error != null) _lastError = accessError(appStrings, error);
+      }
+      if (undo != null || switched) await access.read(afterEdit: true);
+    }
+  }
+
+  Future<bool> _switchToNode(
+    NodeInfo node,
+    UpstreamTransport? carrier,
+    bool closeExisting,
+  ) async {
     // A failed cold start or route update must retain the previous selection.
     final previousConfig = _config;
     final previousNodeId = _currentNodeId;

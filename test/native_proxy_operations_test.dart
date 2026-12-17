@@ -8,6 +8,7 @@ import 'package:proxy_ui/src/ffi/native_proxy_operations.dart';
 import 'package:proxy_ui/src/models/adaptive_access.dart';
 import 'package:proxy_ui/src/models/graph_draft.dart';
 import 'package:proxy_ui/src/models/route_graph.dart';
+import 'package:proxy_ui/src/models/upstream_endpoint.dart';
 
 void main() {
   final path = Platform.environment['CIPHERRELAY_NATIVE_TEST_LIB'];
@@ -128,7 +129,37 @@ void main() {
         'access_status_v1',
         arguments: {'directory': profile.path},
       );
-      expect(AccessSnapshot.fromJson(rest['Ok'] as Map).graphs, hasLength(13));
+      final retained = AccessSnapshot.fromJson(rest['Ok'] as Map);
+      expect(retained.graphs, hasLength(13));
+      final tcp = UpstreamEndpoint(
+        '127.0.0.1',
+        origin.port,
+        UpstreamTransport.tcp,
+      );
+      final quic = UpstreamEndpoint(
+        '127.0.0.1',
+        origin.port,
+        UpstreamTransport.quic,
+      );
+      final registered = await ops.run(
+        'access_apply_v1',
+        arguments: {
+          'directory': profile.path,
+          'update': retained.selectNode(
+            'loop-0',
+            [tcp, quic],
+            quic,
+            automatic: true,
+          ),
+        },
+      );
+      final view = AccessSnapshot.fromJson(registered['Ok'] as Map);
+      expect(view.graphs, hasLength(13));
+      final profilePins = AccessSnapshot.endpoints(view.nodeProfile('loop-0'));
+      expect(profilePins.map((p) => p.endpoint.transport), [
+        UpstreamTransport.quic,
+        UpstreamTransport.tcp,
+      ]);
     },
     skip: path == null
         ? 'Set CIPHERRELAY_NATIVE_TEST_LIB to the fresh library'
@@ -171,7 +202,8 @@ void main() {
               'tun_dns_server': '223.5.5.5',
               'tun_bypass_processes': <String>[],
               'reverse_geo': false,
-              'secure_transport': true,
+              'secure_transport': false,
+              'negotiate_upstream': true,
               'set_system_proxy': false,
               'allow_lan': false,
             },
@@ -259,6 +291,19 @@ void main() {
             (await access('access_status_v1'))['Ok'] as Map,
           );
           expect(snapshot.running, isTrue);
+          expect(snapshot.upstream, isNull);
+          expect(
+            snapshot
+                .ordinary(
+                  UpstreamEndpoint('127.0.0.1', port, UpstreamTransport.tcp),
+                )
+                ?.candidates
+                .single
+                .pin
+                .endpoint
+                .port,
+            port,
+          );
           final graph = RouteGraph.fromJson(saved['graphs'].single as Map);
           final policy = snapshot.edit(
             graphId: graph.id,

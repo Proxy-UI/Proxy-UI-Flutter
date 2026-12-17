@@ -11,7 +11,6 @@ import '../../providers/proxy_provider.dart';
 import '../../services/build_capabilities.dart';
 import '../../utils/toast_utils.dart';
 import '../routing/pin_info.dart';
-import '../routing/route_status.dart';
 import 'galaxy/galaxy_model.dart';
 
 /// The galaxy's view of every node in the catalogue, each over the carrier
@@ -66,45 +65,61 @@ class NodeActions extends ChangeNotifier {
   /// Inspecting a graph pin must not rewrite the catalogue preference.
   NodeTarget? focusedPin;
   bool? _automatic;
+  String? _choiceNode;
 
-  // The original automatic profile is anchored at its first exact address.
-  // A carrier tile can temporarily pin one of its other saved addresses.
-  AccessSnapshot? _profile(NodeInfo node) {
-    if (!state.websiteRules.supportsGraphEditor ||
-        BuildCapabilities.usesPacketTunnel) {
-      return null;
-    }
+  bool? _choiceFor(NodeInfo node) =>
+      _choiceNode == null || _choiceNode == node.nodeId ? _automatic : null;
+
+  bool get _adaptive =>
+      state.websiteRules.supportsGraphEditor &&
+      !BuildCapabilities.usesPacketTunnel;
+
+  AccessMap? _profile(NodeInfo node) =>
+      _adaptive ? state.access.snapshot?.nodeProfile(node.nodeId) : null;
+
+  bool canChooseAutomatic(NodeInfo node) {
+    if (!_adaptive) return false;
     final view = state.access.snapshot;
-    if (view == null || view.savedUpstream.isEmpty) return null;
-    final first = view.savedUpstream.first;
-    final endpoint = state.endpointOf(node, first.endpoint.transport);
-    if (node.nodeId != first.nodeId ||
-        endpoint == null ||
-        !sameSocket(endpoint, first.endpoint) ||
-        (view.savedUpstream.length == 1 &&
-            view.settings(null)?['allow_advertised_ports'] != true)) {
-      return null;
+    if (view?.upstream?['node_id'] != node.nodeId) {
+      return view?.supportsAutoNodes ?? true;
     }
-    return view;
+    final profile = view!.upstream!;
+    return profile['mode'] == 'auto' &&
+        (AccessSnapshot.endpoints(profile).length > 1 ||
+            profile['allow_advertised_ports'] == true);
   }
 
-  bool canChooseAutomatic(NodeInfo node) => _profile(node) != null;
+  bool automaticFor(NodeInfo node) =>
+      focusedPin == null &&
+      canChooseAutomatic(node) &&
+      (_choiceFor(node) ?? _profile(node)?['pinned_endpoint'] == null);
 
-  bool automaticFor(NodeInfo node) {
-    final view = _profile(node);
-    return view != null &&
-        focusedPin == null &&
-        (_automatic ?? view.settings(null)?['pinned_endpoint'] == null);
-  }
-
-  void chooseAutomatic() {
+  void chooseAutomatic(NodeInfo node) {
+    _choiceNode = node.nodeId;
     _automatic = true;
     _clearFocus();
   }
 
   UpstreamTransport carrierFor(NodeInfo node) {
+    final profile = _profile(node);
+    final saved = AccessSnapshot.endpoints(profile);
+    final pinned = profile?['pinned_endpoint'] as int?;
     if (automaticFor(node)) {
-      return state.access.snapshot!.savedUpstream.first.endpoint.transport;
+      // Existing user profiles keep their exact management anchor.
+      if (state.access.snapshot?.upstream?['node_id'] == node.nodeId &&
+          saved.isNotEmpty) {
+        return saved.first.endpoint.transport;
+      }
+      return state.servesBothCarriers(node)
+          ? UpstreamTransport.quic
+          : node.carrier;
+    }
+    if (focusedPin == null && _choiceFor(node) == null && pinned != null) {
+      final ep = saved.elementAtOrNull(pinned)?.endpoint;
+      if (ep != null) {
+        final known = state.endpointOf(node, ep.transport);
+        if (known != null && sameSocket(ep, known)) return ep.transport;
+      }
     }
     final pin = focusedPin;
     return pin != null && matchesPin(state, node, pin)
@@ -112,7 +127,8 @@ class NodeActions extends ChangeNotifier {
         : state.carrierFor(node);
   }
 
-  void chooseCarrier(UpstreamTransport selection) {
+  void chooseCarrier(UpstreamTransport selection, {NodeInfo? node}) {
+    _choiceNode = node?.nodeId;
     _automatic = false;
     state.setPreferredCarrier(selection);
     _clearFocus();
@@ -162,18 +178,18 @@ class NodeActions extends ChangeNotifier {
   bool inUse(NodeInfo node) {
     final carrier = carrierFor(node);
     if (!state.isRunning || !state.isInUse(node, carrier)) return false;
-    final view = _profile(node);
-    if (view == null) return true;
-    final index = _pin(view, node, carrier);
-    return index == -1 || view.settings(null)?['pinned_endpoint'] == index;
-  }
-
-  int? _pin(AccessSnapshot view, NodeInfo node, UpstreamTransport carrier) {
-    if (automaticFor(node)) return null;
+    if (!_adaptive) return true;
+    final profile = _profile(node);
+    if (profile == null) {
+      return state.access.snapshot?.supportsAutoNodes == false;
+    }
+    if (profile['mode'] != 'auto') return true;
+    if (automaticFor(node)) return profile['pinned_endpoint'] == null;
     final endpoint = state.endpointOf(node, carrier);
-    return view.savedUpstream.indexWhere(
-      (p) => endpoint != null && sameSocket(endpoint, p.endpoint),
-    );
+    final index = AccessSnapshot.endpoints(
+      profile,
+    ).indexWhere((p) => endpoint != null && sameSocket(endpoint, p.endpoint));
+    return index == -1 || profile['pinned_endpoint'] == index;
   }
 
   /// Whether [connect] can run for [node] right now. Connecting to the
@@ -212,26 +228,18 @@ class NodeActions extends ChangeNotifier {
           return;
         }
       }
-      final carrier = carrierFor(node);
-      final view = _profile(node);
-      final index = view == null ? -1 : _pin(view, node, carrier);
       final automatic = automaticFor(node);
       // Keep the old graph in charge if the upstream switch fails. A user
       // can also choose the already configured node to leave graph mode.
+      final carrier = carrierFor(node);
       final success =
-          (state.isRunning && state.isInUse(node, carrier)) ||
-          await state.switchToNode(node, carrier: carrier);
+          (!_adaptive && state.isRunning && state.isInUse(node, carrier)) ||
+          await state.switchToNode(
+            node,
+            carrier: carrier,
+            automatic: automatic,
+          );
       if (success) {
-        if (view != null &&
-            index != -1 &&
-            index != view.settings(null)?['pinned_endpoint']) {
-          final error = await access.apply(view.pinUpstream(index));
-          if (error != null) {
-            await access.read(afterEdit: true);
-            fail(accessError(strings, error));
-            return;
-          }
-        }
         if (single && await state.websiteRules.setGraphsPaused(true) != null) {
           fail(strings.routePauseFailed);
           return;

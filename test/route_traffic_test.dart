@@ -134,7 +134,8 @@ class _Manual extends _Service {
     paused = true;
   }
   int generation = 5;
-  Map upstream = {
+  List autoNodes = [];
+  Map? upstream = {
     'node_id': '203.0.113.11:1081',
     'mode': 'auto',
     'wire': 'auto',
@@ -161,13 +162,15 @@ class _Manual extends _Service {
       final update = arguments['update'] as Map;
       expect(update['expected_generation'], generation);
       generation++;
-      upstream = (update['policy'] as Map)['upstream'] as Map;
+      final policy = update['policy'] as Map;
+      upstream = policy['upstream'] as Map?;
+      autoNodes = policy['auto_nodes'] as List? ?? [];
     }
     return {
       'Ok': {
         'generation': generation,
         'running': true,
-        'policy': {'version': 1, 'upstream': upstream},
+        'policy': {'version': 1, 'upstream': upstream, 'auto_nodes': autoNodes},
         'selections': [],
       },
     };
@@ -324,11 +327,56 @@ Future<ProxyState> _show(
 
 void main() {
   testWidgets(
+    'first catalogue connection is automatic and a failed pin keeps it automatic',
+    (tester) async {
+      final service = _Manual()..upstream = null;
+      final node = sampleCatalogue().nodes[1];
+      final state = await _show(
+        tester,
+        service,
+        NodesPage(initialSelection: node.storageKey),
+        const Size(1280, 900),
+      );
+      await state.lookUpQuicSupport();
+      await tester.pumpAndSettle();
+      // Before a click, the old TCP selection already negotiates both pins.
+      expect(service.autoNodes.single['wire'], 'auto');
+      expect(service.autoNodes.single['endpoints'].first['transport'], 'tcp');
+      final auto = find.widgetWithText(ChoiceChip, 'Automatic');
+      expect(tester.widget<ChoiceChip>(auto).selected, isTrue);
+      await tester.tap(find.byKey(const Key('node-connect')));
+      await tester.pumpAndSettle();
+      final registered = service.autoNodes.single as Map;
+      expect(registered['node_id'], node.nodeId);
+      expect(registered['wire'], 'auto');
+      expect(registered['pinned_endpoint'], isNull);
+      expect(registered['legacy_baseline'], [0, 1]);
+      expect(registered['endpoints'], [
+        {'host': '203.0.113.11', 'port': 10812, 'transport': 'quic'},
+        {'host': '203.0.113.11', 'port': 1081, 'transport': 'tcp'},
+      ]);
+      expect(state.configuredEndpoint?.port, 10812);
+
+      service.switchResult = -1;
+      await tester.tap(find.byKey(const Key('carrier-tcp')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('node-connect')));
+      await tester.pumpAndSettle();
+      expect(state.configuredEndpoint?.port, 10812);
+      expect(service.autoNodes.single, registered);
+      expect(service.generation, 9);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'single node choices pin either carrier and keep the saved automatic profile',
     (tester) async {
       final service = _Manual();
       final id = sampleCatalogue().nodes[1].storageKey;
-      final saved = service.upstream;
+      final saved = service.upstream!;
       final state = await _show(
         tester,
         service,

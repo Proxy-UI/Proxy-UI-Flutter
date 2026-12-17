@@ -240,28 +240,128 @@ class AccessSnapshot {
     final view = selection(null);
     final first = view?.candidates.firstOrNull?.pin;
     if (!running ||
-        !skipsIsolated(null) ||
         view == null ||
         !view.bound ||
         first == null ||
         anchor == null ||
-        first.nodeId != settings(null)?['node_id'] ||
         !sameSocket(first.endpoint, anchor)) {
       return null;
     }
-    return view;
+    final saved = settings(null);
+    if (saved == null) {
+      // A typed server address has one runtime-only candidate. Show the
+      // actual protocol without inventing an editable upstream profile.
+      return supportsAutoNodes && view.candidates.length == 1 ? view : null;
+    }
+    return saved['mode'] == 'auto' && first.nodeId == saved['node_id']
+        ? view
+        : null;
   }
 
   late final List<AccessMap> graphs = List.unmodifiable([
     for (final g in policy['graphs'] as List? ?? const [])
       AccessMap.unmodifiable(g as Map),
   ]);
-  late final _byId = {
-    for (final g in graphs) g['id'] as String: g,
-    if (policy['upstream'] case final Map upstream)
-      null: AccessMap.unmodifiable(upstream),
+  late final _byId = {for (final g in graphs) g['id'] as String: g};
+  late final AccessMap? upstream = switch (policy['upstream']) {
+    final Map value => AccessMap.unmodifiable(value),
+    _ => null,
   };
-  AccessMap? settings(String? id) => _byId[id];
+  bool get supportsAutoNodes => policy['auto_nodes'] is List;
+  late final Map<String, AccessMap> autoNodes = {
+    for (final node in policy['auto_nodes'] as List? ?? const [])
+      node['node_id'] as String: AccessMap.unmodifiable(node as Map),
+  };
+
+  AccessMap? settings(String? id) {
+    if (id != null) return _byId[id];
+    final active = selection(null)?.candidates.firstOrNull?.pin.nodeId;
+    return autoNodes[active] ?? upstream;
+  }
+
+  /// A manually configured upstream owns its exact addresses. A different
+  /// catalogue selection must never overwrite those settings.
+  AccessMap? nodeProfile(String id) =>
+      upstream?['node_id'] == id ? upstream : autoNodes[id];
+
+  static List<NodeTarget> endpoints(AccessMap? profile) {
+    if (profile == null) return const [];
+    return [
+      for (final ep in profile['endpoints'] as List? ?? const [])
+        NodeTarget.fromPin({...ep as Map, 'node_id': profile['node_id']}),
+    ];
+  }
+
+  /// Register a catalogue choice before it becomes the running endpoint.
+  /// Keep the exact socket indices and the minimum from every previous pin.
+  AccessMap? selectNode(
+    String id,
+    List<UpstreamEndpoint> known,
+    UpstreamEndpoint anchor, {
+    required bool automatic,
+  }) {
+    if (known.isEmpty) return null;
+    if (upstream case final profile? when profile['node_id'] == id) {
+      if (profile['mode'] != 'auto') return null;
+      final index = automatic
+          ? null
+          : endpoints(profile)
+                .indexWhere((p) => sameSocket(p.endpoint, anchor));
+      if (index == -1 || profile['pinned_endpoint'] == index) return null;
+      final pinned = {...profile}..remove('pinned_endpoint');
+      if (index != null) pinned['pinned_endpoint'] = index;
+      return update({...policy, 'upstream': pinned});
+    }
+    if (!supportsAutoNodes) return null;
+    final previous = autoNodes[id];
+    final old = endpoints(previous);
+    final next = [
+      if (automatic) anchor,
+      for (final ep in known)
+        if (!automatic || !sameSocket(ep, anchor)) ep,
+    ];
+    final pin = automatic
+        ? null
+        : next.indexWhere((ep) => sameSocket(ep, anchor));
+    if (pin == -1) throw ArgumentError('Unknown node endpoint');
+    if (previous != null &&
+        previous['pinned_endpoint'] == pin &&
+        old.length == next.length &&
+        old.indexed.every((p) => sameSocket(p.$2.endpoint, next[p.$1]))) {
+      return null;
+    }
+    final baseline = (previous?['legacy_baseline'] as List? ?? const [])
+        .cast<int>();
+    final minimum = previous?['min_wire'] ?? 'legacy';
+    final settings = <String, Object?>{
+      'node_id': id,
+      'mode': 'auto',
+      'wire': 'auto',
+      'min_wire': minimum,
+      'setup_budget_ms': previous?['setup_budget_ms'] ?? 3000,
+      'pinned_endpoint': ?pin,
+      'endpoints': [
+        for (final ep in next) NodeTarget(id, ep).toPin()..remove('node_id'),
+      ],
+      'legacy_baseline': [
+        if (minimum == 'legacy')
+          for (final (i, ep) in next.indexed)
+            if (old.indexWhere((p) => sameSocket(p.endpoint, ep)) case final j
+                when j < 0 || baseline.contains(j))
+              i,
+      ],
+    };
+    return update(_replaceNode(id, settings));
+  }
+
+  AccessMap _replaceNode(String id, AccessMap? settings) => {
+    ...policy,
+    'auto_nodes': [
+      for (final entry in autoNodes.entries)
+        if (entry.key != id) entry.value,
+      ?settings,
+    ],
+  };
 
   /// A manual choice narrows just this upstream. Keep every saved address
   /// and its original compatibility index for switching back to automatic.
@@ -270,10 +370,7 @@ class AccessSnapshot {
   List<NodeTarget> _savedUpstream() {
     final upstream = settings(null);
     if (upstream == null || upstream['mode'] != 'auto') return const [];
-    return [
-      for (final ep in upstream['endpoints'] as List? ?? const [])
-        NodeTarget.fromPin({...ep as Map, 'node_id': upstream['node_id']}),
-    ];
+    return endpoints(upstream);
   }
 
   AccessMap pinUpstream(int? index) {
@@ -351,7 +448,13 @@ class AccessSnapshot {
   }
 
   AccessMap edit({required String? graphId, required AccessMap? settings}) {
-    if (graphId == null) return {...policy, 'upstream': settings};
+    if (graphId == null) {
+      final active = this.settings(null)?['node_id'] as String?;
+      if (active != null && autoNodes.containsKey(active)) {
+        return _replaceNode(active, settings);
+      }
+      return {...policy, 'upstream': settings};
+    }
     return {
       ...policy,
       'graphs': [
