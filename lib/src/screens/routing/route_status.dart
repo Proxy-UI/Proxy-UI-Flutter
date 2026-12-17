@@ -19,17 +19,9 @@ String qualityLabel(
   ForwardingQuality.unknown => s.routeUnknown,
 };
 
-String accessError(AppLocalizations s, AccessFailure error) => switch (error) {
-  AccessFailure.unsupported => s.accessUnknown,
-  AccessFailure.conflict => s.accessConflict,
-  AccessFailure.minimum => s.accessMinimum,
-  AccessFailure.invalid => s.accessInvalid,
-  AccessFailure.offline => s.routeStartHint,
-  AccessFailure.storage => s.websiteStoreError,
-};
-
 String accessReason(AppLocalizations s, String reason) => switch (reason) {
   'higher_version' => s.accessHigher,
+  'preferred_quic' => s.accessPreferQuic,
   'alternative_isolated' => s.accessAvoid,
   'alternative_degraded' => s.accessBetter,
   'alternative_unavailable' => s.accessFailover,

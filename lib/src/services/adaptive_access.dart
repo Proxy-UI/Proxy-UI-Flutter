@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:proxy_ui/l10n/app_language.dart';
 
 import '../ffi/native_proxy_operations.dart';
 import '../ffi/proxy_service.dart';
@@ -22,6 +23,15 @@ enum AccessFailure {
     _ => storage,
   };
 }
+
+String accessError(AppLocalizations s, AccessFailure error) => switch (error) {
+  AccessFailure.unsupported => s.accessUnknown,
+  AccessFailure.conflict => s.accessConflict,
+  AccessFailure.minimum => s.accessMinimum,
+  AccessFailure.invalid => s.accessInvalid,
+  AccessFailure.offline => s.routeStartHint,
+  AccessFailure.storage => s.websiteStoreError,
+};
 
 /// Reads never extend native activity. Only visible route views own polling.
 class AdaptiveAccess extends ChangeNotifier {

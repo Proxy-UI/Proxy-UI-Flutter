@@ -729,7 +729,7 @@ class CarrierChoice extends StatelessWidget {
 }
 
 /// A node's two carriers side by side, each with how it last answered over
-/// it. Picking one is the [CarrierChoice] for the whole map.
+/// it. A manual choice on this panel belongs to the selected node.
 class _CarrierTiles extends StatelessWidget {
   const _CarrierTiles({
     required this.node,
@@ -753,7 +753,7 @@ class _CarrierTiles extends StatelessWidget {
             child: ChoiceChip(
               label: Text(context.l10n.routeAutomatic),
               selected: automatic,
-              onSelected: enabled ? (_) => actions.chooseAutomatic() : null,
+              onSelected: enabled ? (_) => actions.chooseAutomatic(node) : null,
             ),
           ),
         Row(
@@ -766,7 +766,9 @@ class _CarrierTiles extends StatelessWidget {
                   node: node,
                   carrier: carrier,
                   selected: !automatic && actions.carrierFor(node) == carrier,
-                  onTap: enabled ? () => actions.chooseCarrier(carrier) : null,
+                  onTap: enabled
+                      ? () => actions.chooseCarrier(carrier, node: node)
+                      : null,
                 ),
               ),
             ],

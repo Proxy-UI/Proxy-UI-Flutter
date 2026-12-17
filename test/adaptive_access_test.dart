@@ -94,6 +94,57 @@ class _Native extends FakeProxyService {
 }
 
 void main() {
+  test('catalogue edits preserve unrelated pins and grants by socket', () {
+    final snapshot = state(11);
+    final policy = snapshot['policy'] as Map;
+    policy['auto_nodes'] = [
+      {
+        'node_id': 'edge',
+        'mode': 'auto',
+        'min_wire': 'legacy',
+        'legacy_baseline': [0],
+        'endpoints': [
+          for (final pin in [tcp, quic]) pin.toPin()..remove('node_id'),
+        ],
+        'pinned_endpoint': 0,
+      },
+      {
+        'node_id': 'protected',
+        'mode': 'auto',
+        'min_wire': 'v3',
+        'endpoints': [
+          {'host': 'other.example', 'port': 1081, 'transport': 'tcp'},
+        ],
+      },
+    ];
+    final view = AccessSnapshot.fromJson(snapshot);
+    final update = view.selectNode(
+      'edge',
+      [tcp.endpoint, quic.endpoint],
+      quic.endpoint,
+      automatic: true,
+    )!;
+    final next = update['policy'] as Map;
+    final entries = next['auto_nodes'] as List;
+    expect(next['upstream'], policy['upstream']);
+    expect(next['graphs'], policy['graphs']);
+    expect(next['future'], 2);
+    expect(entries.first, (policy['auto_nodes'] as List)[1]);
+    expect(entries.last['pinned_endpoint'], isNull);
+    expect(entries.last['legacy_baseline'], [1]);
+    expect(update['reset_minimum'], isNull);
+    expect(update['expected_generation'], 11);
+    expect(
+      view.selectNode(
+        'edge',
+        [tcp.endpoint, quic.endpoint],
+        tcp.endpoint,
+        automatic: false,
+      ),
+      isNull,
+    );
+  });
+
   test(
     'a graph edit moves grants with exact pins and preserves old chains',
     () {
