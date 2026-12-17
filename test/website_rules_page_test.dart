@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
+import 'package:proxy_ui/src/ffi/proxy_service.dart' show NodeProbeTarget;
 import 'package:proxy_ui/src/models/quic_support.dart';
 import 'package:proxy_ui/src/models/route_graph.dart';
 import 'package:proxy_ui/src/providers/proxy_provider.dart';
@@ -19,6 +20,26 @@ class _Rules extends FakeProxyService {
     : super(quicSupport: {'198.51.100.25:1081': const QuicSupport.at(10811)});
 
   final bool routing;
+  bool waitForSelection = false;
+
+  @override
+  Future<List<QuicSupport>> getQuicEndpoints(
+    List<NodeProbeTarget> nodes, {
+    String? sessionKey,
+    int timeoutMs = 5000,
+    int concurrency = 16,
+  }) async {
+    if (waitForSelection && nodes.length > 1) {
+      return List.filled(nodes.length, QuicSupport.unknown);
+    }
+    return super.getQuicEndpoints(
+      nodes,
+      sessionKey: sessionKey,
+      timeoutMs: timeoutMs,
+      concurrency: concurrency,
+    );
+  }
+
   final Future<void>? accessReady;
   final edits = <Map<String, Object?>>[];
   final access = <String, Object?>{
@@ -53,13 +74,45 @@ class _Rules extends FakeProxyService {
   Future<Map<String, dynamic>> websiteRules(Map<String, Object?> change) async {
     changes.add(change);
     final site = change['site'] as String?;
-    final previous = change['previous'] as String?;
+    final previous = change['previous'];
     switch (change['action']) {
+      case 'save_graph_v2':
       case 'set_graph':
         final graph = change['graph'] as Map;
         final id = graph['id'] as String;
         graphs[id] = graph;
-        if (change['make_default'] == true) defaultId = id;
+        final edit = change['edit'] as Map?;
+        if ((edit ?? change)['make_default'] == true) defaultId = id;
+        if (edit != null) {
+          access['generation'] = (access['generation'] as int) + 1;
+          final policy = edit['policy'] as Map;
+          final tiers = policy['tiers'] as List;
+          final chain = graph['chain'] as List;
+          access['policy'] = {
+            'version': 1,
+            'graphs': [policy],
+          };
+          access['selections'] = [
+            {
+              'graph_id': id,
+              'service': 'tcp',
+              'reason': 'saved_order',
+              'bound': true,
+              'selected': 0,
+              'candidates': [
+                for (final (i, pin) in chain.indexed)
+                  {
+                    'hop': pin,
+                    'tier': tiers.isEmpty
+                        ? i
+                        : tiers.indexWhere((row) => row.contains(i)),
+                    'failures': 0,
+                    'distinct_targets': 0,
+                  },
+              ],
+            },
+          ];
+        }
       case 'set_enabled':
         enabled = change['enabled'] as bool;
       case 'set_rule_limit':
@@ -81,6 +134,7 @@ class _Rules extends FakeProxyService {
         'rules': rules.values.toList(),
         'rule_limit': ruleLimit,
         if (routing) ...{
+          'graph_editor_version': 2,
           'graphs': graphs.values.toList(),
           'default_graph': defaultId,
           'scheduler': {...const ProbePolicy().toJson(), 'enabled': enabled},
@@ -134,95 +188,177 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets(
-    'access keeps the current pin and only authorizes selected alternatives',
-    (tester) async {
-      final service = _Rules(routing: true);
-      final catalogue = sampleCatalogue();
-      SharedPreferences.setMockInitialValues(
-        samplePreferences(catalogue, current: '198.51.100.25:1081'),
-      );
-      await showRules(tester, service, size: const Size(390, 750));
-      await tester.tap(find.text('Access'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Configure'));
-      await tester.pumpAndSettle();
-      final alternative = find.widgetWithText(
-        CheckboxListTile,
-        'QUIC · 198.51.100.25:10811',
-      );
-      expect(tester.widget<CheckboxListTile>(alternative).value, isFalse);
-      await tester.ensureVisible(alternative);
-      await tester.tap(alternative);
-      await tester.pumpAndSettle();
-      final legacy = find
-          .widgetWithText(CheckboxListTile, 'TCP · 198.51.100.25:1081')
-          .last;
-      await tester.ensureVisible(legacy);
-      await tester.pumpAndSettle();
-      await tester.tap(legacy);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Save'));
-      await tester.pumpAndSettle();
+  Future<void> press(WidgetTester tester, Finder target) async {
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+  }
 
-      final update = service.edits.single;
-      expect(update['expected_generation'], 7);
-      expect(update['expected_chains'], isEmpty);
-      expect(update.containsKey('reset_minimum'), isFalse);
-      expect((update['policy'] as Map)['upstream'], {
-        'node_id': '198.51.100.25:1081',
-        'mode': 'auto',
-        'wire': 'auto',
-        'min_wire': 'legacy',
-        'legacy_baseline': [0],
-        'endpoints': [
+  for (final split in [false, true]) {
+    testWidgets(
+      split
+          ? 'individual protocol choices keep QUIC then TCP as two priorities'
+          : 'choosing a node once groups both known ports without requiring v3',
+      (tester) async {
+        final service = _Rules(routing: true)..waitForSelection = !split;
+        await showRules(tester, service, size: const Size(360, 740));
+        expect(find.text('Access'), findsNothing);
+        await press(tester, find.text('New graph'));
+        await tester.enterText(find.byType(TextField).first, 'Home');
+        Future<void> pick({bool quic = false}) async {
+          await press(tester, find.text('Add node'));
+          await tester.enterText(find.byType(TextField).last, '198.51.100.25');
+          await tester.pumpAndSettle();
+          if (quic) {
+            await press(tester, find.byTooltip('Add a single protocol'));
+            await press(tester, find.text('QUIC · 198.51.100.25:10811'));
+          } else {
+            await press(tester, find.text('198.51.100.25:1081').last);
+          }
+        }
+
+        if (split) await pick(quic: true);
+        await pick();
+        await press(tester, find.text('Save'));
+        final saved = service.changes.singleWhere(
+          (m) => m['action'] == 'save_graph_v2',
+        );
+        final graph = saved['graph'] as Map;
+        final edit = saved['edit'] as Map;
+        final policy = edit['policy'] as Map;
+        expect(edit['expected_generation'], 7);
+        expect(edit['previous'], isNull);
+        expect(edit['make_default'], isTrue);
+        expect(policy['wire'], 'auto');
+        expect(policy['min_wire'], 'legacy');
+        expect(policy['legacy_baseline'], [0, 1]);
+        expect(
+          policy['tiers'],
+          split
+              ? []
+              : [
+                  [0, 1],
+                ],
+        );
+        expect(
+          (graph['chain'] as List).map((p) => p['port']),
+          split ? [10811, 1081] : [1081, 10811],
+        );
+        await press(tester, find.text('Edit graph'));
+        expect(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('Backup 1'),
+          ),
+          split ? findsOneWidget : findsNothing,
+        );
+        await press(tester, find.text('Save'));
+        final reopened = service.changes.lastWhere(
+          (m) => m['action'] == 'save_graph_v2',
+        );
+        expect(reopened['graph'], graph);
+        expect((reopened['edit'] as Map)['previous'], graph);
+        expect((reopened['edit'] as Map)['policy'], policy);
+        expect(service.edits, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final ordinary in [false, true]) {
+    testWidgets(
+      'review a blocked ${ordinary ? "single node" : "graph"} without resetting v3',
+      (tester) async {
+        final service = _Rules(routing: true);
+        SharedPreferences.setMockInitialValues(
+          samplePreferences(sampleCatalogue(), current: '198.51.100.25:1081'),
+        );
+        const node = '198.51.100.25:1081';
+        const endpoints = [
           {'host': '198.51.100.25', 'port': 1081, 'transport': 'tcp'},
           {'host': '198.51.100.25', 'port': 10811, 'transport': 'quic'},
-        ],
-        'allow_advertised_ports': false,
-        'dedicated_key': false,
-        'setup_budget_ms': 4000,
-      });
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'a saved baseline follows the exact port through an editor round trip',
-    (tester) async {
-      final service = _Rules(routing: true);
-      SharedPreferences.setMockInitialValues(
-        samplePreferences(sampleCatalogue(), current: '198.51.100.25:1081'),
-      );
-      final endpoints = [
-        {'host': '198.51.100.25', 'port': 1081, 'transport': 'tcp'},
-        {'host': '198.51.100.25.', 'port': 1082, 'transport': 'tcp'},
-        {'host': '198.51.100.25', 'port': 10811, 'transport': 'quic'},
-      ];
-      service.access['policy'] = {
-        'version': 1,
-        'upstream': {
-          'node_id': '198.51.100.25:1081',
-          'endpoints': endpoints,
-          'mode': 'auto',
+        ];
+        final pins = [
+          for (final ep in endpoints) {'node_id': node, ...ep},
+        ];
+        if (!ordinary) {
+          service.defaultId = 'home';
+          service.graphs['home'] = {
+            'id': 'home',
+            'name': 'Home',
+            'chain': pins,
+            'connect_timeout_ms': 3000,
+          };
+        }
+        final setting = {
+          if (ordinary) ...{
+            'node_id': node,
+            'endpoints': endpoints,
+            'mode': 'auto',
+          } else ...{
+            'id': 'home',
+            'quality_failover': true,
+            'tiers': [
+              [0, 1],
+            ],
+          },
           'wire': 'auto',
-          'min_wire': 'legacy',
-          'legacy_baseline': [1],
-          'setup_budget_ms': 4000,
-        },
-      };
-      await showRules(tester, service);
-      await tester.tap(find.text('Access'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Configure'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Save'));
-      await tester.pumpAndSettle();
-      final saved = (service.edits.single['policy'] as Map)['upstream'] as Map;
-      expect(saved['endpoints'], endpoints);
-      expect(saved['legacy_baseline'], [1]);
-    },
-  );
+          'min_wire': 'v3',
+          'legacy_baseline': [],
+        };
+        service.access.addAll({
+          'running': true,
+          'policy': {
+            'version': 1,
+            if (ordinary) 'upstream': setting,
+            'graphs': [if (!ordinary) setting],
+          },
+          'selections': [
+            {
+              if (!ordinary) 'graph_id': 'home',
+              'service': 'tcp',
+              'bound': true,
+              'reason': 'no_candidate',
+              'candidates': [
+                for (final (i, pin) in pins.indexed)
+                  {
+                    'hop': pin,
+                    'tier': 0,
+                    'service_unavailable': true,
+                    'control_wire': 'v3',
+                    'legacy_locked': i == 1,
+                    'failures': 0,
+                    'distinct_targets': 0,
+                  },
+              ],
+            },
+          ],
+        });
+        await showRules(tester, service, size: const Size(360, 740));
+        await press(tester, find.text('Restore automatic selection'));
+        expect(find.text('TCP · 198.51.100.25:1081'), findsOneWidget);
+        expect(find.text('QUIC · 198.51.100.25:10811'), findsNothing);
+        expect(service.edits, isEmpty);
+        await press(tester, find.text('Restore automatic selection').last);
+        final update = service.edits.single;
+        expect(update['expected_generation'], 7);
+        expect(update['expected_chains'], [if (!ordinary) pins]);
+        expect(update.containsKey('reset_minimum'), isFalse);
+        final policy = update['policy'] as Map;
+        expect(
+          ordinary ? policy['upstream'] : (policy['graphs'] as List).single,
+          {
+            ...setting,
+            'min_wire': 'legacy',
+            'legacy_baseline': [0],
+          },
+        );
+        expect(find.text('Restore automatic selection'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('graphs show isolation only after matching access arrives', (
     tester,
@@ -307,7 +443,7 @@ void main() {
 
     ready.complete();
     await tester.pumpAndSettle();
-    expect(find.text('同级择优'), findsOneWidget);
+    expect(find.text('接入策略'), findsNothing);
     expect(find.text('新连接首选 · TCP 1081'), findsOneWidget);
     expect(find.text('备用 1'), findsNothing);
     expect(find.text('另一条路径已隔离'), findsOneWidget);
@@ -319,7 +455,7 @@ void main() {
     decision['bound'] = false;
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
-    expect(find.textContaining('已保存端点有变化'), findsOneWidget);
+    expect(find.textContaining('已保存节点有变化'), findsOneWidget);
     expect(find.textContaining('转发质量'), findsNothing);
     expect(find.text('备用 1'), findsNothing);
     expect(find.text('新连接首选 · TCP 1081'), findsNothing);
@@ -335,14 +471,7 @@ void main() {
     expect(find.text('备用 1'), findsNothing);
     expect(find.textContaining('转发质量'), findsNothing);
     expect(find.text('跳过'), findsNothing);
-    await tester.tap(find.text('接入策略'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byType(ExpansionTile).last);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('TCP · 198.51.100.25:1081'), findsOneWidget);
-    await tester.tap(find.byType(ExpansionTile).last);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('隔离'), findsWidgets);
+    expect(find.text('接入策略'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -594,7 +723,17 @@ void main() {
       expect(service.defaultId, graph['id']);
       expect((graph['chain'] as List).map((n) => n['host']), [
         '198.51.100.25',
+        '198.51.100.25',
         '203.0.113.10',
+      ]);
+      final edit =
+          service.changes.lastWhere(
+                (m) => m['action'] == 'save_graph_v2',
+              )['edit']
+              as Map;
+      expect((edit['policy'] as Map)['tiers'], [
+        [0, 1],
+        [2],
       ]);
 
       await tap(find.text('Add rule').first);

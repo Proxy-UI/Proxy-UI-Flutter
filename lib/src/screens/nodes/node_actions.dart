@@ -2,13 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
 
+import '../../models/adaptive_access.dart';
 import '../../models/country_atlas.dart';
 import '../../models/node_model.dart';
 import '../../models/upstream_endpoint.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
+import '../../services/build_capabilities.dart';
 import '../../utils/toast_utils.dart';
 import '../routing/pin_info.dart';
+import '../routing/route_status.dart';
 import 'galaxy/galaxy_model.dart';
 
 /// The galaxy's view of every node in the catalogue, each over the carrier
@@ -62,7 +65,47 @@ class NodeActions extends ChangeNotifier {
 
   /// Inspecting a graph pin must not rewrite the catalogue preference.
   NodeTarget? focusedPin;
+  bool? _automatic;
+
+  // The original automatic profile is anchored at its first exact address.
+  // A carrier tile can temporarily pin one of its other saved addresses.
+  AccessSnapshot? _profile(NodeInfo node) {
+    if (!state.websiteRules.supportsGraphEditor ||
+        BuildCapabilities.usesPacketTunnel) {
+      return null;
+    }
+    final view = state.access.snapshot;
+    if (view == null || view.savedUpstream.isEmpty) return null;
+    final first = view.savedUpstream.first;
+    final endpoint = state.endpointOf(node, first.endpoint.transport);
+    if (node.nodeId != first.nodeId ||
+        endpoint == null ||
+        !sameSocket(endpoint, first.endpoint) ||
+        (view.savedUpstream.length == 1 &&
+            view.settings(null)?['allow_advertised_ports'] != true)) {
+      return null;
+    }
+    return view;
+  }
+
+  bool canChooseAutomatic(NodeInfo node) => _profile(node) != null;
+
+  bool automaticFor(NodeInfo node) {
+    final view = _profile(node);
+    return view != null &&
+        focusedPin == null &&
+        (_automatic ?? view.settings(null)?['pinned_endpoint'] == null);
+  }
+
+  void chooseAutomatic() {
+    _automatic = true;
+    _clearFocus();
+  }
+
   UpstreamTransport carrierFor(NodeInfo node) {
+    if (automaticFor(node)) {
+      return state.access.snapshot!.savedUpstream.first.endpoint.transport;
+    }
     final pin = focusedPin;
     return pin != null && matchesPin(state, node, pin)
         ? pin.endpoint.transport
@@ -70,15 +113,17 @@ class NodeActions extends ChangeNotifier {
   }
 
   void chooseCarrier(UpstreamTransport selection) {
-    final hadPin = focusedPin != null;
-    focusedPin = null;
+    _automatic = false;
     state.setPreferredCarrier(selection);
-    if (hadPin) {
-      // A tap can restore the already selected map preference, in which
-      // case the provider has nothing to notify.
+    _clearFocus();
+  }
+
+  void _clearFocus() {
+    if (focusedPin != null) {
+      focusedPin = null;
       onPinCleared?.call();
-      notifyListeners();
     }
+    notifyListeners();
   }
 
   final Set<String> _switching = {};
@@ -114,8 +159,22 @@ class NodeActions extends ChangeNotifier {
 
   /// Whether traffic already goes through [node] over the carrier [connect]
   /// would use.
-  bool inUse(NodeInfo node) =>
-      state.isRunning && state.isInUse(node, carrierFor(node));
+  bool inUse(NodeInfo node) {
+    final carrier = carrierFor(node);
+    if (!state.isRunning || !state.isInUse(node, carrier)) return false;
+    final view = _profile(node);
+    if (view == null) return true;
+    final index = _pin(view, node, carrier);
+    return index == -1 || view.settings(null)?['pinned_endpoint'] == index;
+  }
+
+  int? _pin(AccessSnapshot view, NodeInfo node, UpstreamTransport carrier) {
+    if (automaticFor(node)) return null;
+    final endpoint = state.endpointOf(node, carrier);
+    return view.savedUpstream.indexWhere(
+      (p) => endpoint != null && sameSocket(endpoint, p.endpoint),
+    );
+  }
 
   /// Whether [connect] can run for [node] right now. Connecting to the
   /// current node over its other carrier is a switch like any other.
@@ -135,7 +194,6 @@ class NodeActions extends ChangeNotifier {
     final language = Localizations.localeOf(context).languageCode;
     if (!canConnect(node, single: single)) return;
     _switching.add(node.storageKey);
-    final carrier = carrierFor(node);
     _switchErrors.remove(node.storageKey);
     notifyListeners();
     void fail(String message) {
@@ -144,12 +202,36 @@ class NodeActions extends ChangeNotifier {
     }
 
     try {
+      final access = state.access;
+      if (state.websiteRules.supportsGraphEditor &&
+          !BuildCapabilities.usesPacketTunnel &&
+          access.snapshot == null) {
+        await access.read(afterEdit: true);
+        if (access.snapshot == null) {
+          fail(strings.accessStatusUnknown);
+          return;
+        }
+      }
+      final carrier = carrierFor(node);
+      final view = _profile(node);
+      final index = view == null ? -1 : _pin(view, node, carrier);
+      final automatic = automaticFor(node);
       // Keep the old graph in charge if the upstream switch fails. A user
       // can also choose the already configured node to leave graph mode.
       final success =
-          (single && inUse(node)) ||
+          (state.isRunning && state.isInUse(node, carrier)) ||
           await state.switchToNode(node, carrier: carrier);
       if (success) {
+        if (view != null &&
+            index != -1 &&
+            index != view.settings(null)?['pinned_endpoint']) {
+          final error = await access.apply(view.pinUpstream(index));
+          if (error != null) {
+            await access.read(afterEdit: true);
+            fail(accessError(strings, error));
+            return;
+          }
+        }
         if (single && await state.websiteRules.setGraphsPaused(true) != null) {
           fail(strings.routePauseFailed);
           return;
@@ -157,7 +239,9 @@ class NodeActions extends ChangeNotifier {
         // Another node's failure is history once a switch went through.
         _switchErrors.clear();
         ToastUtils.showSuccess(
-          strings.switchedTo(_label(node, carrier, strings, language)),
+          strings.switchedTo(
+            automatic ? node.nodeId : _label(node, carrier, strings, language),
+          ),
         );
       } else {
         fail(state.lastError ?? strings.failedToSwitchNode);

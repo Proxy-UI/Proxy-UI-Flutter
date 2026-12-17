@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxy_ui/src/ffi/native_proxy_operations.dart';
 import 'package:proxy_ui/src/models/adaptive_access.dart';
+import 'package:proxy_ui/src/models/graph_draft.dart';
 import 'package:proxy_ui/src/models/route_graph.dart';
 
 void main() {
@@ -67,6 +68,67 @@ void main() {
         pins.last,
       );
       expect(results.last['Err'], 'access_conflict');
+
+      // A single graph edit, even in a large old profile, must move the
+      // selected endpoints and their access binding together.
+      final oldGraph = RouteGraph.fromJson({
+        'id': 'g13',
+        'name': 'Graph 13',
+        'chain': pins,
+        'connect_timeout_ms': 1000,
+      });
+      final draft = GraphDraft(
+        previous: oldGraph,
+        snapshot: snapshot,
+        secure: false,
+      );
+      draft.move(7, 0);
+      final reordered = {
+        ...oldGraph.toJson(),
+        'chain': [for (final pin in draft.pins) pin.toPin()],
+      };
+      final save = {
+        'directory': profile.path,
+        'action': 'save_graph_v2',
+        'graph': reordered,
+        'edit': draft.edit('g13', makeDefault: false),
+      };
+      final saved = await ops.run('site_rules', arguments: save);
+      expect(saved['Err'], isNull);
+      expect(saved['Ok']['graph_editor_version'], 2);
+      final current = await ops.run(
+        'access_status_v1',
+        arguments: {'directory': profile.path},
+      );
+      final read = AccessSnapshot.fromJson(current['Ok'] as Map);
+      expect(
+        read
+            .decision(RouteGraph.fromJson(reordered))
+            ?.candidates
+            .first
+            .pin
+            .toPin(),
+        pins.last,
+      );
+      expect(
+        (await ops.run('site_rules', arguments: save))['Err'],
+        'access_conflict',
+      );
+      final deleted = await ops.run(
+        'site_rules',
+        arguments: {
+          'directory': profile.path,
+          'action': 'delete_graph_v2',
+          'previous': reordered,
+          'expected_generation': read.generation,
+        },
+      );
+      expect(deleted['Err'], isNull);
+      final rest = await ops.run(
+        'access_status_v1',
+        arguments: {'directory': profile.path},
+      );
+      expect(AccessSnapshot.fromJson(rest['Ok'] as Map).graphs, hasLength(13));
     },
     skip: path == null
         ? 'Set CIPHERRELAY_NATIVE_TEST_LIB to the fresh library'

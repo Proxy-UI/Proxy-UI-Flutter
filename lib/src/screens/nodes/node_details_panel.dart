@@ -18,6 +18,7 @@ import '../../widgets/planet_glyph.dart';
 import '../proxy_controls.dart';
 import '../routing/graph_actions.dart';
 import '../routing/route_details.dart';
+import '../routing/route_status.dart';
 import 'galaxy/galaxy_model.dart';
 import 'node_actions.dart';
 import 'node_socks5_link.dart';
@@ -47,7 +48,11 @@ class NodeDetailsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([actions, actions.state.websiteRules]),
+      listenable: Listenable.merge([
+        actions,
+        actions.state.websiteRules,
+        actions.state.access.choices,
+      ]),
       builder: (context, _) => SingleChildScrollView(
         controller: scrollController,
         padding: const EdgeInsets.fromLTRB(20, 16, 12, 20),
@@ -533,7 +538,7 @@ class _NodeDetails extends StatelessWidget {
                       label: Text(
                         single
                             ? context.l10n.routeSingle
-                            : both
+                            : both && !actions.automaticFor(info)
                             ? context.l10n.connectOver(carrier.label)
                             : context.l10n.nodeConnect,
                       ),
@@ -738,20 +743,35 @@ class _CarrierTiles extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    final automatic = actions.automaticFor(node);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final carrier in UpstreamTransport.values) ...[
-          if (carrier != UpstreamTransport.values.first)
-            const SizedBox(width: 8),
-          Expanded(
-            child: _CarrierTile(
-              node: node,
-              carrier: carrier,
-              selected: actions.carrierFor(node) == carrier,
-              onTap: enabled ? () => actions.chooseCarrier(carrier) : null,
+        if (actions.canChooseAutomatic(node))
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: ChoiceChip(
+              label: Text(context.l10n.routeAutomatic),
+              selected: automatic,
+              onSelected: enabled ? (_) => actions.chooseAutomatic() : null,
             ),
           ),
-        ],
+        Row(
+          children: [
+            for (final carrier in UpstreamTransport.values) ...[
+              if (carrier != UpstreamTransport.values.first)
+                const SizedBox(width: 8),
+              Expanded(
+                child: _CarrierTile(
+                  node: node,
+                  carrier: carrier,
+                  selected: !automatic && actions.carrierFor(node) == carrier,
+                  onTap: enabled ? () => actions.chooseCarrier(carrier) : null,
+                ),
+              ),
+            ],
+          ],
+        ),
       ],
     );
   }
@@ -780,7 +800,30 @@ class _CarrierTile extends StatelessWidget {
     final verification = state.verificationFor(node, carrier);
     final port = state.endpointOf(node, carrier)?.port;
     final color = StatusColors.of(context).health(health, scheme);
-    final inUse = state.isRunning && state.isInUse(node, carrier);
+    final ordinary = state.isRunning
+        ? state.access.snapshot?.ordinary(state.configuredEndpoint)
+        : null;
+    final path = ordinary?.candidates
+        .where(
+          (p) =>
+              p.pin.nodeId == node.nodeId &&
+              p.pin.endpoint.host == node.host &&
+              p.pin.endpoint.transport == carrier &&
+              p.pin.endpoint.port == port,
+        )
+        .firstOrNull;
+    final wires = state.isRunning
+        ? state.access.snapshot?.openWires(
+                state.endpointOf(node, carrier),
+                path,
+              ) ??
+              ''
+        : '';
+    final inUse =
+        wires.isNotEmpty ||
+        (!state.websiteRules.supportsGraphEditor &&
+            state.isRunning &&
+            state.isInUse(node, carrier));
     final muted = theme.textTheme.labelSmall?.copyWith(
       color: scheme.onSurfaceVariant,
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -833,6 +876,16 @@ class _CarrierTile extends StatelessWidget {
                       ),
                   ],
                 ),
+                if (wires.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(wires, style: theme.textTheme.labelMedium),
+                ],
+                if (path != null) ...[
+                  const SizedBox(height: 4),
+                  if (path == ordinary?.choice)
+                    Text(context.l10n.routeNext, style: muted),
+                  Text(v3Label(context.l10n, path), style: muted),
+                ],
                 const SizedBox(height: 6),
                 Row(
                   children: [

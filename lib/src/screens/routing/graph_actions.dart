@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:proxy_ui/l10n/app_language.dart';
 
+import '../../models/adaptive_access.dart';
+import '../../models/graph_draft.dart';
 import '../../models/route_graph.dart';
 import '../../models/website_rule.dart';
 import '../../providers/proxy_provider.dart';
+import '../../services/build_capabilities.dart';
 import '../../services/website_rules.dart';
 import '../../utils/toast_utils.dart';
 import 'common.dart';
@@ -151,7 +154,7 @@ class PromoteNode extends StatelessWidget {
     if (result.id.isEmpty) {
       return _create(context);
     }
-    final error = await store.promote(result.id, node, resume: result.resume);
+    final error = await _promote(result.id, result.resume);
     if (!context.mounted) return;
     if (error != null) {
       ToastUtils.showError(routeError(s, error));
@@ -163,17 +166,40 @@ class PromoteNode extends StatelessWidget {
     );
   }
 
+  Future<WebsiteRuleError?> _promote(String id, bool resume) async {
+    final store = state.websiteRules;
+    if (!store.supportsGraphEditor || BuildCapabilities.usesPacketTunnel) {
+      return store.promote(id, node, resume: resume);
+    }
+    final graph = store.graph(id);
+    if (graph == null) return WebsiteRuleError.graphConflict;
+    await state.access.read(afterEdit: true);
+    final snapshot = state.access.snapshot;
+    if (snapshot == null) return WebsiteRuleError.graphConflict;
+    final draft = GraphDraft(
+      previous: graph,
+      snapshot: snapshot,
+      secure: state.config.secureTransport,
+    )..promote(node);
+    final error = await store.saveGraph(
+      RouteGraph(
+        id: id,
+        name: graph.name,
+        chain: draft.pins,
+        timeoutMs: graph.timeoutMs,
+      ),
+      makeDefault: false,
+      edit: draft.edit(id, makeDefault: false, resume: resume),
+    );
+    await state.access.read(afterEdit: true);
+    return error;
+  }
+
   // Mirror native endpoint uniqueness. The writer rechecks under its lock.
   bool _full(RouteGraph graph) {
     if (graph.chain.length < 8) return false;
-    String host(String value) =>
-        value.toLowerCase().replaceFirst(RegExp(r'\.+$'), '');
-    final endpoint = node.endpoint;
     return !graph.chain.any(
-      (pin) =>
-          pin.endpoint.transport == endpoint.transport &&
-          pin.endpoint.port == endpoint.port &&
-          host(pin.endpoint.host) == host(endpoint.host),
+      (p) => socketKey(p.endpoint) == socketKey(node.endpoint),
     );
   }
 

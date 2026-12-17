@@ -95,8 +95,9 @@ class AdaptiveAccess extends ChangeNotifier {
     }
   }
 
-  Future<void> read() async {
-    if (_disposed || _reading || busy) return;
+  Future<void> read({bool afterEdit = false}) async {
+    if (_disposed || busy || (_reading && !afterEdit)) return;
+    if (afterEdit) ++_revision;
     _reading = true;
     final revision = _revision;
     AccessFailure? error;
@@ -116,7 +117,7 @@ class AdaptiveAccess extends ChangeNotifier {
     } catch (_) {
       error = AccessFailure.storage;
     } finally {
-      _reading = false;
+      if (revision == _revision) _reading = false;
     }
     if (_disposed || revision != _revision) return;
     _publish(next, error);
@@ -132,6 +133,7 @@ class AdaptiveAccess extends ChangeNotifier {
     if (_disposed || busy) return AccessFailure.conflict;
     busy = true;
     ++_revision;
+    _reading = false;
     notifyListeners();
     try {
       final result = await _service.accessOperation(op, args);

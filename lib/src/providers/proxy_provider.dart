@@ -1422,23 +1422,42 @@ class ProxyState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> lookUpQuicSupport() async {
     if (_quicAsked || _nodes.isEmpty) return;
     _quicAsked = true;
-    final generation = _quicGeneration;
     final asked = [
       for (final node in _nodes)
         if (node.endpoint case final endpoint? when !endpoint.isQuic) node,
     ];
-    if (asked.isEmpty) return;
+    if (asked.isNotEmpty) await _askQuic(asked, timeoutMs: 5000);
+  }
+
+  /// A catalogue batch may still be waiting on unrelated nodes when the
+  /// user picks one. Ask only the selected address before saving its ports.
+  Future<void> confirmQuicSupport(NodeInfo node) async {
+    if (quicSupportOf(node).known || !_nodes.contains(node)) return;
+    await _askQuic([node], timeoutMs: 2000);
+  }
+
+  Future<void> _askQuic(List<NodeInfo> asked, {required int timeoutMs}) async {
+    final generation = _quicGeneration;
     final List<QuicSupport> answers;
     try {
-      answers = await _service.getQuicEndpoints([
-        for (final node in asked) (host: node.host, port: node.port),
-      ], sessionKey: nodesSessionKey?.isEmpty ?? true ? null : nodesSessionKey);
+      answers = await _service.getQuicEndpoints(
+        [for (final node in asked) (host: node.host, port: node.port)],
+        sessionKey: nodesSessionKey?.isEmpty ?? true ? null : nodesSessionKey,
+        timeoutMs: timeoutMs,
+      );
     } catch (_) {
       return;
     }
-    if (generation != _quicGeneration || _isDisposed) return;
+    if (generation != _quicGeneration ||
+        _isDisposed ||
+        answers.length != asked.length) {
+      return;
+    }
     for (var i = 0; i < asked.length; i++) {
-      _quicSupport[asked[i].storageKey] = answers[i];
+      final key = asked[i].storageKey;
+      if (answers[i].known || _quicSupport[key] == null) {
+        _quicSupport[key] = answers[i];
+      }
     }
     _safeNotifyListeners();
   }

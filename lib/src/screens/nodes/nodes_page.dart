@@ -98,6 +98,9 @@ class _NodesPageState extends State<NodesPage> {
     if (!BuildCapabilities.usesPacketTunnel && !store.isLoaded) {
       unawaited(store.refresh());
     }
+    if (!BuildCapabilities.usesPacketTunnel && state.access.snapshot == null) {
+      unawaited(state.access.read());
+    }
   }
 
   @override
