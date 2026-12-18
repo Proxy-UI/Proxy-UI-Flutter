@@ -37,6 +37,19 @@ enum ForwardingQuality {
   };
 }
 
+enum ForwardingCheck {
+  pending,
+  confirmed,
+  noReply;
+
+  static ForwardingCheck? parse(Object? value) => switch (value) {
+    'pending' => pending,
+    'confirmed' => confirmed,
+    'no_reply' => noReply,
+    _ => null,
+  };
+}
+
 class AccessPath {
   AccessPath.fromJson(Map json)
     : pin = NodeTarget.fromPin(json['hop'] as Map),
@@ -45,6 +58,7 @@ class AccessPath {
       activeLegacy = json['active']?['legacy'] as int? ?? 0,
       controlWire = json['control_wire'] as String?,
       v3Supported = json['v3_supported'] as bool?,
+      forwardingCheck = ForwardingCheck.parse(json['forwarding_check']),
       legacyLocked = json['legacy_locked'] == true,
       serviceUnavailable = json['service_unavailable'] == true,
       tier = json['tier'] as int,
@@ -69,6 +83,7 @@ class AccessPath {
   int get active => activeV3 + activeLegacy;
   final String? wire, controlWire;
   final bool? reachable, v3Supported;
+  final ForwardingCheck? forwardingCheck;
   final bool serviceUnavailable, legacyLocked;
   final bool identityFailure, advertised, congested;
   final ForwardingQuality quality;
@@ -212,14 +227,18 @@ class AccessSnapshot {
     bool unchanged(String? id) {
       final a = selection(id);
       final b = previous.selection(id);
-      if (id == null && a != null && b != null) {
+      if (a != null && b != null) {
         if (a.candidates.length != b.candidates.length) return false;
         for (final (i, path) in a.candidates.indexed) {
           final old = b.candidates[i];
           if (path.pin.key != old.pin.key ||
               path.activeV3 != old.activeV3 ||
               path.activeLegacy != old.activeLegacy ||
-              path.v3Supported != old.v3Supported) {
+              path.v3Supported != old.v3Supported ||
+              path.forwardingCheck != old.forwardingCheck ||
+              path.wire != old.wire ||
+              path.legacyLocked != old.legacyLocked ||
+              path.serviceUnavailable != old.serviceUnavailable) {
             return false;
           }
         }

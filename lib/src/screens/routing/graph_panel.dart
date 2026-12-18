@@ -547,6 +547,8 @@ class _Protocol extends StatelessWidget {
             '${s.routeInUseNow} · ${wires.isEmpty ? opened : wires}',
             filled: true,
           )
+        else if (!failed && value?.forwardingCheck != null)
+          Text(v3Label(s, value!), style: theme.textTheme.labelMedium)
         else if (chosen && value?.verified == true)
           Text(value!.wire!, style: theme.textTheme.labelMedium),
         if (!failed && value?.v3Supported == false)

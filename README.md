@@ -94,7 +94,7 @@ Existing streams and application data are never replayed. Clear the default to r
 
 ### Choosing a node
 
-With 2.8.2 and native 0.13.4, selecting a catalogue node starts in
+With 2.8.3 and native 0.13.5, selecting a catalogue node starts in
 **Automatic**. A previously selected address upgrades automatically when
 it exactly matches one catalogue entry. The client prefers verified v3 for
 each service and tries QUIC first on a cold tie. A manual TCP or QUIC choice
@@ -103,10 +103,12 @@ saved choices. A typed server address negotiates on that socket alone.
 Explicit upstream policies take precedence.
 
 Leave **Require v3** off for automatic selection with compatibility for
-authorized older endpoints. Enabling it rejects legacy sessions. A relay
-must confirm forwarding through its exits. Its first management reply can
-arrive before those checks finish, so the client rechecks within the
-connection timeout. Existing sessions keep their original version.
+authorized older endpoints. Enabling it rejects legacy sessions. When a
+relay only confirms its management connection, the client checks the actual
+exit within the connection timeout. A compatible primary keeps priority over
+a v3 backup. Route details distinguish a pending check, a confirmed exit and
+a missing reply. Verified v3 minimums still apply. Existing sessions keep
+their original version.
 
 In **Website rules → Route graphs**, tap a node to compare its known TCP
 and QUIC addresses at one priority. Expand
