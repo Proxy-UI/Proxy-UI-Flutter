@@ -1636,6 +1636,7 @@
   "routeVersionBlocked": "An older setting may block forwarding.",
   "routeOlderSetting": "Previous settings restrict older nodes.",
   "routeNoForwarding": "No permitted session protocol",
+  "routeNoExit": "No reachable relay exit",
   "routeCheckExit": "Check exit on connection",
   "routeExitConfirmed": "Exit confirmed v3",
   "routeExitCompatible": "No v3 reply · legacy allowed",

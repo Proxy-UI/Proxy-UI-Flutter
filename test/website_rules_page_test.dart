@@ -457,6 +457,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('已锁定 v3，未收到出口确认'), findsOneWidget);
     expect(find.text('跳过'), findsOneWidget);
+    candidates[0]['forwarding_check'] = 'no_exit';
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('中继暂无可用出口'), findsOneWidget);
+    expect(find.text('已锁定 v3，未收到出口确认'), findsNothing);
     expect(find.text('新连接首选 · QUIC 11112'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

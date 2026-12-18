@@ -145,6 +145,7 @@ String v3Label(AppLocalizations s, AccessPath path) =>
     switch (path.forwardingCheck) {
       ForwardingCheck.pending => s.routeCheckExit,
       ForwardingCheck.confirmed => s.routeExitConfirmed,
+      ForwardingCheck.noExit => s.routeNoExit,
       ForwardingCheck.noReply when path.wire == 'legacy' =>
         s.routeExitCompatible,
       _ => switch (path.v3Supported) {
@@ -162,6 +163,7 @@ String? blockedLabel(
   if (path.identityFailure) return s.accessAuth;
   if (path.reachable == false) return s.healthUnreachable;
   if (path.serviceUnavailable) {
+    if (path.forwardingCheck == ForwardingCheck.noExit) return s.routeNoExit;
     if (path.v3Supported == false) return s.routeV3Unsupported;
     if (path.forwardingCheck == ForwardingCheck.noReply) {
       return path.legacyLocked ? s.routeExitLocked : s.routeExitRequiresV3;

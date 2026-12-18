@@ -785,6 +785,7 @@
   "routeVersionBlocked": "旧设置可能阻止转发。",
   "routeOlderSetting": "原设置限制了旧节点。",
   "routeNoForwarding": "没有符合当前限制的协议",
+  "routeNoExit": "中继暂无可用出口",
   "routeCheckExit": "建连时验证出口",
   "routeExitConfirmed": "出口已确认 v3",
   "routeExitCompatible": "出口未确认 v3，允许 legacy",

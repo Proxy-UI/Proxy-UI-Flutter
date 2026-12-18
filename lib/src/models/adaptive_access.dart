@@ -40,12 +40,14 @@ enum ForwardingQuality {
 enum ForwardingCheck {
   pending,
   confirmed,
-  noReply;
+  noReply,
+  noExit;
 
   static ForwardingCheck? parse(Object? value) => switch (value) {
     'pending' => pending,
     'confirmed' => confirmed,
     'no_reply' => noReply,
+    'no_exit' => noExit,
     _ => null,
   };
 }
