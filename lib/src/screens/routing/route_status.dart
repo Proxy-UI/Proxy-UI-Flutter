@@ -142,10 +142,17 @@ class RouteRepair extends StatelessWidget {
 }
 
 String v3Label(AppLocalizations s, AccessPath path) =>
-    switch (path.v3Supported) {
-      true => s.routeV3Supported,
-      false => s.routeV3Unsupported,
-      null => s.routeV3Unconfirmed,
+    switch (path.forwardingCheck) {
+      ForwardingCheck.pending => s.routeCheckExit,
+      ForwardingCheck.confirmed => s.routeExitConfirmed,
+      ForwardingCheck.noExit => s.routeNoExit,
+      ForwardingCheck.noReply when path.wire == 'legacy' =>
+        s.routeExitCompatible,
+      _ => switch (path.v3Supported) {
+        true => s.routeV3Supported,
+        false => s.routeV3Unsupported,
+        null => s.routeV3Unconfirmed,
+      },
     };
 
 String? blockedLabel(
@@ -156,9 +163,12 @@ String? blockedLabel(
   if (path.identityFailure) return s.accessAuth;
   if (path.reachable == false) return s.healthUnreachable;
   if (path.serviceUnavailable) {
-    return path.v3Supported == false
-        ? s.routeV3Unsupported
-        : s.routeNoForwarding;
+    if (path.forwardingCheck == ForwardingCheck.noExit) return s.routeNoExit;
+    if (path.v3Supported == false) return s.routeV3Unsupported;
+    if (path.forwardingCheck == ForwardingCheck.noReply) {
+      return path.legacyLocked ? s.routeExitLocked : s.routeExitRequiresV3;
+    }
+    return s.routeNoForwarding;
   }
   if (skipIsolated && path.quality == ForwardingQuality.isolated) {
     return s.accessIsolated;

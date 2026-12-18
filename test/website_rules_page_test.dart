@@ -360,6 +360,112 @@ void main() {
     );
   }
 
+  testWidgets('a relay waiting for its exit keeps priority over a v3 backup', (
+    tester,
+  ) async {
+    final service = _Rules(routing: true);
+    final pins = [
+      for (final (id, host, port) in [
+        ('relay', '198.51.100.25', 11112),
+        ('backup', '192.0.2.9', 1081),
+      ])
+        for (final carrier in ['tcp', 'quic'])
+          {'node_id': id, 'host': host, 'port': port, 'transport': carrier},
+    ];
+    service.graphs['home'] = {
+      'id': 'home',
+      'name': 'Home',
+      'chain': pins,
+      'connect_timeout_ms': 3000,
+    };
+    service.defaultId = 'home';
+    final candidates = [
+      for (final (index, pin) in pins.indexed)
+        <String, Object?>{
+          'hop': pin,
+          'tier': index ~/ 2,
+          'control_wire': 'v3',
+          if (index < 2)
+            'forwarding_check': 'pending'
+          else ...{
+            'wire': 'v3',
+            'v3_supported': true,
+          },
+          'reachable': true,
+          'failures': 0,
+          'distinct_targets': 0,
+        },
+    ];
+    service.access.addAll({
+      'running': true,
+      'policy': {
+        'version': 1,
+        'graphs': [
+          {
+            'id': 'home',
+            'quality_failover': true,
+            'wire': 'auto',
+            'min_wire': 'legacy',
+            'tiers': [
+              [0, 1],
+              [2, 3],
+            ],
+            'legacy_baseline': [0, 1, 2, 3],
+          },
+        ],
+      },
+      'selections': [
+        {
+          'graph_id': 'home',
+          'bound': true,
+          'service': 'tcp',
+          'selected': 1,
+          'reason': 'preferred_quic',
+          'candidates': candidates,
+        },
+      ],
+    });
+    await showRules(
+      tester,
+      service,
+      size: const Size(360, 740),
+      brightness: Brightness.dark,
+      locale: const Locale('zh'),
+    );
+    expect(find.text('建连时验证出口'), findsNWidgets(2));
+    expect(find.text('跳过'), findsNothing);
+    expect(find.text('新连接首选 · QUIC 11112'), findsOneWidget);
+
+    candidates[0].addAll({'forwarding_check': 'no_reply', 'wire': 'legacy'});
+    candidates[1].addAll({
+      'forwarding_check': 'confirmed',
+      'wire': 'v3',
+      'v3_supported': true,
+    });
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('出口未确认 v3，允许 legacy'), findsOneWidget);
+    expect(find.text('出口已确认 v3'), findsOneWidget);
+    expect(find.text('跳过'), findsNothing);
+
+    candidates[0].addAll({
+      'wire': null,
+      'legacy_locked': true,
+      'service_unavailable': true,
+    });
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('已锁定 v3，未收到出口确认'), findsOneWidget);
+    expect(find.text('跳过'), findsOneWidget);
+    candidates[0]['forwarding_check'] = 'no_exit';
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('中继暂无可用出口'), findsOneWidget);
+    expect(find.text('已锁定 v3，未收到出口确认'), findsNothing);
+    expect(find.text('新连接首选 · QUIC 11112'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('graphs show isolation only after matching access arrives', (
     tester,
   ) async {
